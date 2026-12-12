@@ -7,6 +7,8 @@ from sccr.analysis.exports import SOFTWARE_VERSION
 from sccr.analysis.methods import LIMITATION
 from sccr.views.statistics import METHOD_HELP
 from sccr.data.registry import DOG, identifier
+from sccr.views.navigation import HELP_SECTIONS, RECORDS, navigate, nav_button
+from sccr.views.templates import preset_button
 
 GUIDE_VIEW = "Help & User Guide"
 DATASET = "https://zenodo.org/records/8282940"
@@ -14,9 +16,9 @@ PAPER = "https://doi.org/10.1371/journal.pone.0302231"
 REPOSITORY = "https://github.com/Newbourne/sccr-tumor-explorer"
 
 WALKTHROUGH = (
-    ("Find your way around", "Use the research view selector to switch between overview, records, comparisons, timelines and the research tools."),
+    ("Find your way around", "The sidebar groups pages into Explore Data, Research Studio, My Research and Help & Documentation."),
     ("Define the eligible population", "Use the sidebar and search box to narrow the registry. Check how many records and distinct dogs remain."),
-    ("Inspect the records", "Open Records to review source rows or use Compare variables to examine cross-tabulated counts and denominators."),
+    ("Inspect the records", "Open Browse Records to review source rows or use Compare Variables to examine cross-tabulated counts and denominators."),
     ("Build a study cohort", "Add inclusion and exclusion rules in Cohort Builder. Use groups for AND, OR and NOT. Review the index rule before selecting the dog unit."),
     ("Choose an analysis", "Open Statistical Analysis or use Analyse This Cohort. Inspect missingness and duplicates. Start with Table 1 before choosing an inferential method."),
     ("Review charts and assumptions", "Check axis units, support in each category, model diagnostics and uncertainty. Visual patterns describe the registered observations."),
@@ -89,7 +91,7 @@ WORKFLOWS = {
 def start_tutorial():
     st.session_state["guide_step"] = 0
     st.session_state["tutorial_dismissed"] = True
-    st.session_state["research_view"] = GUIDE_VIEW
+    navigate("Getting Started")
 
 
 def tutorial_controls():
@@ -107,6 +109,9 @@ def onboarding():
     title, explanation = WALKTHROUGH[step]
     st.markdown(f"#### {title}")
     st.write(explanation)
+    destinations = ("Registry Overview", "Registry Overview", RECORDS, "Cohort Builder",
+                    "Statistical Analysis", "Statistical Analysis", "Saved Analyses", "Research Workflows")
+    nav_button(f"Open {destinations[step]}", destinations[step])
     a, b, c = st.columns(3)
     a.button("Previous step", disabled=step == 0, on_click=lambda: st.session_state.update(guide_step=step - 1))
     if step < len(WALKTHROUGH) - 1:
@@ -127,7 +132,7 @@ One row is a registered tumour record from pathology or cytology. The registry s
 
 Cite the dataset and the article when using the figures. The article identifies a Creative Commons Attribution licence for the article. Consult the Zenodo record or the depositors for applicable dataset reuse terms before redistribution.
 """)
-    st.json(metadata["source"])
+    st.caption(f"Imported snapshot: {metadata['source']['filename']} · {metadata['source']['imported_at']} UTC")
     fields = [row[1] for row in connection.execute("PRAGMA table_info(tumors)") if row[1] != "id"]
     meanings = {raw: label for label, (raw, _) in FIELDS.items() if raw}
     notes = {"DYAR": "Original registry field. Its values do not supply the reference population used in the article.",
@@ -148,12 +153,13 @@ Cite the dataset and the article when using the figures. The article identifies 
     st.caption("No animal residence or geographic-region field is available in the current registry snapshot.")
 
 
-def show_user_guide(connection, metadata):
-    st.subheader(GUIDE_VIEW)
-    guide, workflows, glossary, dataset, about = st.tabs(
-        ("Getting Started", "Research Workflows", "Statistical Glossary", "Dataset Documentation", "About & Citation"),
-    )
-    with guide:
+def show_user_guide(connection, metadata, section):
+    st.subheader(section)
+    if section == HELP_SECTIONS[0]:
+        st.markdown("#### First Investigation")
+        st.write("Load a description of recorded age, sex and malignancy. The wizard lets you review the actual population, "
+                 "choose variables, run Table 1 and export the result. Use Next step to advance and Previous step to change it.")
+        preset_button("Load example investigation", "Descriptive population analysis", primary=True)
         onboarding()
         for i, (title, body) in enumerate(WALKTHROUGH, 1):
             with st.expander(f"{i}. {title}"):
@@ -163,19 +169,22 @@ def show_user_guide(connection, metadata):
                 st.markdown(f"**{name}**")
                 st.write(description)
             st.caption(LIMITATION)
-    with workflows:
+    elif section == HELP_SECTIONS[1]:
         workflow = st.selectbox("Choose a workflow", WORKFLOWS)
         for i, instruction in enumerate(WORKFLOWS[workflow], 1):
             st.markdown(f"{i}. {instruction}")
-    with glossary:
+        examples = ("Young-onset canine tumours", "Breed-specific tumour distributions", "Temporal trends",
+                    "Multiple recorded tumours per dog", "Descriptive population analysis")
+        preset_button("Open this workflow as an editable investigation", examples[list(WORKFLOWS).index(workflow)])
+    elif section == HELP_SECTIONS[2]:
         query = st.text_input("Search glossary", placeholder="Example: confounding").strip().casefold()
         for word, description in GLOSSARY.items():
             if query in f"{word} {description}".casefold():
                 st.markdown(f"**{word}**")
                 st.write(description)
-    with dataset:
+    elif section == HELP_SECTIONS[3]:
         dataset_documentation(connection, metadata)
-    with about:
+    else:
         st.markdown(f"""
 **SCCR Tumor Explorer v{SOFTWARE_VERSION}**
 

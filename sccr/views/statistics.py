@@ -5,17 +5,20 @@ import json
 
 import numpy as np
 import pandas as pd
-from scipy import stats
 import streamlit as st
 import vl_convert
 
-from sccr.analysis.runner import MATRIX, MEMBERSHIP, TARGET_OUTCOME, YOUNG_OUTCOME, analysis_population, calculate_analysis, derive_outcomes
+from sccr.analysis.runner import MATRIX, MEMBERSHIP, TARGET_OUTCOME, YOUNG_OUTCOME, calculate_analysis, derive_outcomes
 from sccr.views.cohort_builder import fresh_definition
-from sccr.data.cohorts import ANCHORS, DOG_KEY, FIELDS, QUALIFYING, STAT_VIEW, UNITS, list_cohorts
+from sccr.data.cohorts import ANCHORS, FIELDS, QUALIFYING, STAT_VIEW, UNITS, list_cohorts
+from sccr.data.investigations import save_investigation
 from sccr.analysis.charts import chart_options, make_chart
 from sccr.analysis.exports import csv_results, excel_results, export_config, image_metadata, replay_bundle, summary_text
-from sccr.analysis.methods import CORRECTIONS, DESCRIPTIVE, LIMITATION, MODELS, NUMERIC_TYPES, TYPES, prepare, recommend
+from sccr.analysis.methods import CORRECTIONS, DESCRIPTIVE, LIMITATION, MODELS, NUMERIC_TYPES, TYPES, prepare
 from sccr.data.registry import DATABASE
+from sccr.views.context import dataset_fingerprint
+from sccr.views.navigation import advanced_mode
+from sccr.views.study import association_methods, design_messages, model_methods, sample_messages, show_study_context, study_population
 
 METHOD_HELP = {
     "Chi-square": "Tests independence of categorical variables. Expected counts must support the approximation.",
@@ -36,6 +39,7 @@ METHOD_HELP = {
 
 
 def choose_populations(metadata):
+    st.markdown("#### 1. Which population are you studying?")
     handoff = st.session_state.get("analysis_handoff")
     saved = list_cohorts()
     options = {f"{c['name']} · r{c['revision']} · {c['id'][:6]}": c for c in saved}
@@ -44,7 +48,7 @@ def choose_populations(metadata):
         sources.insert(0, "Cohort from Builder")
     source = st.radio("Study population", sources, horizontal=True, key=f"analysis-source-{bool(handoff)}")
     if source == "Saved cohorts":
-        choices = st.multiselect("Cohorts", options, max_selections=8)
+        choices = st.multiselect("Cohorts", options, max_selections=8, key="stat-config-cohorts")
         definitions = [options[name] for name in choices]
     elif source == "Cohort from Builder":
         definitions = [handoff]
@@ -53,11 +57,13 @@ def choose_populations(metadata):
     if not definitions:
         st.info("Select at least one saved cohort.")
         return []
-    unit = st.selectbox("Unit of analysis", UNITS, index=UNITS.index(definitions[0]["unit"]))
-    rule = st.selectbox("Dog index diagnosis", ANCHORS, index=ANCHORS.index(definitions[0]["anchor"])) if unit == UNITS[1] else ANCHORS[0]
+    unit = st.selectbox("Unit of analysis", UNITS, index=UNITS.index(definitions[0]["unit"]), key=f"stat-config-unit-{source}")
+    rule = st.selectbox(
+        "Dog index diagnosis", ANCHORS, index=ANCHORS.index(definitions[0]["anchor"]), key=f"stat-config-anchor-{source}",
+    ) if unit == UNITS[1] else ANCHORS[0]
     if source != "Current global cohort":
         st.caption("Saved or transferred filters are used. Unit and index diagnosis may be overridden here for this analysis.")
-    return [{**definition, "unit": unit, "anchor": rule} for definition in definitions]
+    return [{**definition, "unit": unit, "anchor": rule} for definition in definitions], source == "Current global cohort"
 
 
 def configure(frame, definitions, metadata):
@@ -73,34 +79,50 @@ def configure(frame, definitions, metadata):
         defaults[YOUNG_OUTCOME] = "Binary"
     if "Tumour morphology" in defaults:
         defaults[TARGET_OUTCOME] = "Binary"
-    question = st.text_input("Research question", placeholder="Example: Is age associated with malignant classification?")
-    intent = st.radio("Analysis intent", ("Exploratory", "Confirmatory"), horizontal=True)
-    mode = st.selectbox("Analysis objective", ("Describe the population", "Test an association", "Correlation matrix", "Regression"))
+    st.markdown("#### 2. What is your research objective?")
+    question = st.text_input("Research question", placeholder="Example: Is age associated with malignant classification?", key="stat-config-question")
+    intent = st.radio("Analysis intent", ("Exploratory", "Confirmatory"), horizontal=True, key="stat-config-intent")
+    mode = st.selectbox("Analysis objective", ("Describe the population", "Test an association", "Correlation matrix", "Regression"),
+                        key="stat-config-objective")
+    st.markdown("#### 3. Which variables are relevant?")
     strata, controls, predictors, outcome = [], [], [], None
     if mode == "Describe the population":
-        fields = st.multiselect("Variables for Table 1", defaults, default=[n for n in ("Age at diagnosis", "Sex", "Malignancy") if n in defaults])
-        strata = st.multiselect("Stratify by", [n for n in defaults if defaults[n] not in NUMERIC_TYPES and n not in fields], max_selections=3)
+        fields = st.multiselect("Variables for Table 1", defaults,
+                                default=[n for n in ("Age at diagnosis", "Sex", "Malignancy") if n in defaults], key="stat-config-table-fields")
+        strata = st.multiselect("Stratify by", [n for n in defaults if defaults[n] not in NUMERIC_TYPES and n not in fields],
+                                max_selections=3, key="stat-config-strata")
     elif mode == "Correlation matrix":
-        fields = st.multiselect("Variables", defaults, default=[v for v in ("Age at diagnosis", "Diagnosis year") if v in defaults], max_selections=12)
+        fields = st.multiselect("Variables", defaults, default=[v for v in ("Age at diagnosis", "Diagnosis year") if v in defaults],
+                                max_selections=12, key="stat-config-matrix-fields")
     else:
-        outcome = st.selectbox("Outcome", defaults, index=list(defaults).index("Malignancy") if "Malignancy" in defaults else 0)
+        outcome = st.selectbox("Outcome", defaults, index=list(defaults).index("Malignancy") if "Malignancy" in defaults else 0,
+                               key=f"stat-config-outcome-{mode}")
         candidates = [name for name in defaults if name != outcome and name != "Animal ID"]
         if mode == "Regression":
-            predictors = st.multiselect("Explanatory variables", candidates, default=[n for n in ("Age at diagnosis",) if n in candidates], max_selections=12)
-            controls = st.multiselect("Control variables", [n for n in candidates if n not in predictors], max_selections=12)
+            predictors = st.multiselect("Explanatory variables", candidates, default=[n for n in ("Age at diagnosis",) if n in candidates],
+                                        max_selections=12, key="stat-config-predictors")
+            controls = st.multiselect("Control variables", [n for n in candidates if n not in predictors], max_selections=12,
+                                      key="stat-config-controls")
         else:
-            predictors = [st.selectbox("Explanatory variable", candidates)]
+            predictors = [st.selectbox("Explanatory variable", candidates, key="stat-config-predictor")]
         fields = [outcome, *predictors, *controls]
     if not fields or (mode == "Regression" and not predictors):
         st.info("Choose variables to configure the analysis.")
         return None
-    types = {}
-    with st.expander("Variable definitions and classification", expanded=False):
-        for name in [*fields, *strata]:
-            default = defaults[name]
-            choices = [kind for kind in TYPES if name not in strata or kind not in NUMERIC_TYPES]
-            types[name] = st.selectbox(name, choices, index=choices.index(default), key=f"type-{name}",
-                                       help=f"Default: {default}. Source: {FIELDS.get(name, (None,))[0] or 'derived variable'}.")
+    types = {name: defaults[name] for name in [*fields, *strata]}
+    if advanced_mode():
+        with st.expander("Advanced variable classification"):
+            for name, default in list(types.items()):
+                choices = [kind for kind in TYPES if name not in strata or kind not in NUMERIC_TYPES]
+                prior = st.session_state.get("analysis_type_choices", {}).get(name)
+                types[name] = st.selectbox(name, choices, index=choices.index(prior if prior in choices else default), key=f"type-{name}",
+                                           help=f"Default: {default}. Source: {FIELDS.get(name, (None,))[0] or 'derived variable'}.")
+    elif saved_types := st.session_state.get("analysis_type_choices"):
+        types.update({name: saved_types[name] for name in types if name in saved_types
+                      and (name not in strata or saved_types[name] not in NUMERIC_TYPES)})
+        if any(kind != defaults[name] for name, kind in types.items()):
+            st.caption("Previously selected classifications remain active. Use Advanced mode to edit them.")
+    st.session_state["analysis_type_choices"] = {**st.session_state.get("analysis_type_choices", {}), **types}
     config = {"types": types}
     if YOUNG_OUTCOME in types:
         config["age_threshold"] = st.number_input("Young-onset threshold (exclusive, years)", 0.1, 30.0, 2.0)
@@ -127,57 +149,32 @@ def configure(frame, definitions, metadata):
             rows.append({"Variable": name, "Valid": int(series.notna().sum()), "Missing or invalid": int(series.isna().sum()),
                          "Distinct values": series.nunique(), "Most frequent categories": ", ".join(f"{v} ({n})" for v, n in levels.items())})
         st.dataframe(rows, hide_index=True, width="stretch")
+    st.markdown("#### 4. Which statistical approach is appropriate?")
     if mode == "Describe the population":
         method = DESCRIPTIVE
     elif mode == "Correlation matrix":
         method = MATRIX
     elif mode == "Regression":
-        count = prepared[outcome].nunique()
-        if types[outcome] not in NUMERIC_TYPES:
-            methods = [MODELS[0]] if count == 2 else [MODELS[2]] if 3 <= count <= 10 else []
-        else:
-            vals = prepared[outcome].dropna()
-            methods = [MODELS[1], *MODELS[3:]] if len(vals) and (vals.ge(0) & vals.mod(1).eq(0)).all() else [MODELS[1]]
+        methods = model_methods(prepared, types, outcome)
         if not methods:
             st.warning("Regression currently supports binary outcomes or nominal outcomes with 3–10 observed categories.")
             return None
-        method = st.selectbox("Model", methods)
+        method = st.selectbox("Model", methods, key="stat-config-model")
     else:
-        x = predictors[0]
-        paired = prepared.dropna()
-        groups = (paired[x].nunique(), paired[outcome].nunique())
-        categorical = all(types[n] not in NUMERIC_TYPES for n in (x, outcome))
-        sparse = False
-        if categorical and min(groups) > 1:
-            expected = stats.contingency.expected_freq(pd.crosstab(paired[x], paired[outcome]))
-            sparse = (expected < 1).any() or (expected < 5).mean() > 0.2
-        methods = recommend(types[x], types[outcome], groups, sparse)
-        if not methods or min(groups) < 2:
+        methods = association_methods(prepared, types, predictors[0], outcome)
+        if not methods:
             st.warning("No suitable test for these observed categories or sample sizes. Review the cohort or use a descriptive table.")
             return None
-        method = st.selectbox("Recommended tests", methods)
+        method = st.selectbox("Recommended tests", methods, key="stat-config-test")
     if method in METHOD_HELP:
         st.caption(METHOD_HELP[method])
-    blocked = False
-    if method != DESCRIPTIVE:
-        complete = prepared.dropna()
-        used = frame.loc[complete.index]
-        identifiers = used[DOG_KEY] if DOG_KEY in used else pd.Series(pd.NA, index=used.index)
-        if used["Source row"].duplicated().any():
-            st.warning("The selected cohorts share source rows. Use descriptive comparisons or choose disjoint cohorts for inference.")
-            blocked = True
-        elif identifiers.isna().any():
-            st.warning("Some complete observations lack a dog identifier, so dependence cannot be assessed for this sample.")
-            blocked = True
-        elif identifiers.duplicated().any():
-            if method in MODELS:
-                st.info(f"Repeated dogs detected. This model uses cluster-robust standard errors across {identifiers.nunique():,} dogs.")
-                if identifiers.nunique() < 20:
-                    st.warning("Cluster-robust inference requires at least 20 identified dogs in this application.")
-                    blocked = True
-            else:
-                st.warning("These tests require independent observations. Select the individual-dog unit or use an appropriate regression model.")
-                blocked = True
+    issues, notes, complete_n = design_messages(frame, prepared, method)
+    issues += sample_messages(prepared, types, outcome, predictors, method)
+    for message in notes:
+        st.info(message)
+    for message in issues:
+        st.warning(message)
+    st.caption(f"{complete_n:,} analysis observations · {len(frame) - complete_n:,} incomplete observations excluded")
     references = {}
     if method in MODELS:
         for name in [*predictors, *controls, *([outcome] if method in (MODELS[0], MODELS[2]) else [])]:
@@ -188,19 +185,26 @@ def configure(frame, definitions, metadata):
                     return None
                 references[name] = st.selectbox(f"Reference category · {name}", options)
     matrix_method = st.radio("Correlation coefficient", ("Pearson", "Spearman"), horizontal=True) if method == MATRIX else "Pearson"
-    first, second, third = st.columns(3)
-    alpha = first.number_input("Significance level", 0.001, 0.20, 0.05, step=0.005, format="%.3f")
-    confidence = second.number_input("Confidence level (%)", 80.0, 99.9, 95.0, step=0.5) / 100
-    correction = third.selectbox("Correction method", CORRECTIONS)
+    alpha, confidence, correction = st.session_state.get("analysis_method_settings", (.05, .95, "Bonferroni"))
+    if advanced_mode():
+        with st.expander("Advanced settings"):
+            first, second, third = st.columns(3)
+            alpha = first.number_input("Significance level", 0.001, 0.20, alpha, step=0.005, format="%.3f")
+            confidence = second.number_input("Confidence level (%)", 80.0, 99.9, confidence * 100, step=0.5) / 100
+            correction = third.selectbox("Correction method", CORRECTIONS, index=list(CORRECTIONS).index(correction))
+        st.session_state["analysis_method_settings"] = (alpha, confidence, correction)
+    st.caption(f"Alpha {alpha:g} · {confidence:.1%} confidence · {correction} correction where applicable.")
     st.caption("Correction applies separately to the post-hoc contrasts or the pairwise matrix tests within this run. Model terms retain raw p-values.")
-    confirm = method == DESCRIPTIVE or st.checkbox("I reviewed the design, dependence, missing values and test assumptions.")
-    with st.expander("Applied populations and criteria"):
-        st.json(definitions)
+    review = hashlib.sha256(json.dumps([
+        dataset_fingerprint(), definitions, types, method, outcome, predictors, controls, references, config,
+    ], sort_keys=True).encode()).hexdigest()
+    confirm = method == DESCRIPTIVE or st.checkbox("I reviewed the design, dependence, missing values and test assumptions.",
+                                                  key=f"analysis-confirm-{review}")
     return {
         **config, "question": question, "intent": intent, "source": metadata["source"], "cohorts": definitions,
         "unit": definitions[0]["unit"], "method": method, "alpha": alpha, "confidence": confidence,
         "correction": correction, "references": references, "outcome": outcome, "predictors": predictors,
-        "controls": controls, "strata": strata, "matrix_method": matrix_method, "confirm_design": confirm and not blocked,
+        "controls": controls, "strata": strata, "matrix_method": matrix_method, "confirm_design": confirm and not issues,
         "variable_definitions": {name: FIELDS.get(name, (None,))[0] or "Derived in SCCR Tumor Explorer" for name in types},
     }
 
@@ -212,8 +216,12 @@ def chart_controls(result, config):
         options = [kind for kind in options if kind != "Confidence interval plot"]
     if not options or result["plot_data"].empty:
         return None
-    st.subheader("Visualisation")
-    kind = st.selectbox("Chart type", options)
+    preferred = ("Temporal trend" if config.get("wizard_objective") == "Investigate temporal trends" else
+                 "Contingency heatmap" if "Observed" in result["tables"] else
+                 "Box plot" if "Assumption checks" in result["tables"] else
+                 "Scatter plot" if "correlation" in config["method"].lower() else options[0])
+    with st.expander("Choose a visualisation"):
+        kind = st.selectbox("Chart type", options, index=options.index(preferred) if preferred in options else 0)
     numeric = [n for n in types if types[n] in NUMERIC_TYPES]
     categorical = [n for n in types if n not in numeric]
     x, y = None, None
@@ -231,7 +239,7 @@ def chart_controls(result, config):
         x = st.selectbox("Category variable", categorical)
         if kind != "Frequency bars":
             y = st.selectbox("Second category variable", [f for f in categorical if f != x])
-    with st.expander("Chart formatting"):
+    with st.expander("Advanced chart formatting"):
         title = st.text_input("Chart title", kind, key=f"analysis-title-{kind}")
         a, b = st.columns(2)
         xlabel, ylabel = a.text_input("Horizontal axis label"), b.text_input("Vertical axis label")
@@ -250,25 +258,107 @@ def chart_controls(result, config):
         return None
 
 
-def show_results(result, exported):
+def result_exports(result, config, chart):
+    a, b, c = st.columns(3)
+    a.download_button("Results CSV", csv_results(result, config), "sccr-statistical-results.csv")
+    b.download_button("Analysis JSON", json.dumps(config, ensure_ascii=False, indent=2), "sccr-analysis.json")
+    c.download_button("Methodological summary", summary_text(config), "sccr-methods.txt")
+    key = hashlib.sha256(json.dumps(config, sort_keys=True).encode("utf-8")).hexdigest()
+    if st.button("Prepare Excel and reproducibility bundle"):
+        with st.spinner("Preparing exports…"):
+            st.session_state["prepared_analysis_bundle"] = (
+                key, excel_results(result, config), replay_bundle(result, config, chart[0] if chart else None),
+            )
+    bundle = st.session_state.get("prepared_analysis_bundle")
+    if bundle and bundle[0] == key:
+        left, right = st.columns(2)
+        left.download_button("Summary Excel", bundle[1], "sccr-statistical-summary.xlsx", on_click="ignore")
+        right.download_button("Reproducibility bundle", bundle[2], "sccr-analysis.zip", on_click="ignore")
+    if chart and st.button("Prepare publication images"):
+        try:
+            with st.spinner("Rendering publication images…"):
+                png = vl_convert.vegalite_to_png(chart[0], scale=3)
+                svg = vl_convert.vegalite_to_svg(chart[0])
+                st.session_state["prepared_analysis_images"] = (key, *image_metadata(png, svg, config))
+        except (ValueError, RuntimeError) as exc:
+            st.info(f"Image export unavailable: {exc}")
+    images = st.session_state.get("prepared_analysis_images")
+    if images and images[0] == key:
+        left, right = st.columns(2)
+        left.download_button("Download PNG (3×)", images[1], "sccr-chart.png", "image/png", on_click="ignore")
+        right.download_button("Download SVG", images[2], "sccr-chart.svg", "image/svg+xml", on_click="ignore")
+
+
+def show_results(result, exported, investigation=None):
     st.subheader("Results")
+    summary, visual, tables, diagnostics, exports = st.tabs(
+        ("Summary", "Visualisations", "Statistical tables", "Methods and diagnostics", "Export and save"),
+    )
+    with summary:
+        show_result_summary(result, exported)
+    with visual:
+        chart = chart_controls(result, exported)
+    diagnostic_keys = {"Missing data", "Assumption checks", "Model diagnostics", "Expected", "Standardised residuals"}
+    with tables:
+        for title, table in result["tables"].items():
+            if title not in diagnostic_keys:
+                st.markdown(f"#### {title}")
+                st.dataframe(table, hide_index=isinstance(table.index, pd.RangeIndex), width="stretch")
+    with diagnostics:
+        st.dataframe([{"Population measure": k, "N": v} for k, v in result["counts"].items()], hide_index=True, width="stretch")
+        for note in result["assumptions"]:
+            st.caption(note)
+        if exported["references"]:
+            st.write("Reference categories")
+            for field, value in exported["references"].items():
+                st.text(f"{field}: {value}")
+        for title, table in result["tables"].items():
+            if title in diagnostic_keys:
+                st.markdown(f"#### {title}")
+                st.dataframe(table, hide_index=isinstance(table.index, pd.RangeIndex), width="stretch")
+    with exports:
+        config = {**exported, **({"chart": chart[1]} if chart else {})}
+        result_exports(result, config, chart)
+        saved = investigation if investigation is not None else {}
+        with st.form("save-investigation"):
+            name = st.text_input("Investigation name", saved.get("name") or exported["question"] or exported["method"])
+            notes = st.text_area("Research notes", saved.get("notes", ""))
+            if st.form_submit_button("Save investigation"):
+                try:
+                    identity = save_investigation(name, notes, config, exported["dataset_sha256"],
+                                                  investigation_id=saved.get("investigation_id"))
+                    if investigation is not None:
+                        investigation.update(name=name, notes=notes, investigation_id=identity)
+                    st.success("Saved in My Research.")
+                except ValueError as exc:
+                    st.warning(str(exc))
+
+
+def show_result_summary(result, exported):
     st.write(exported["question"] or exported["method"])
     st.caption(f"{exported['method']} · {exported['unit']} · {exported['intent']} · {exported['confidence']:.1%} confidence")
-    st.dataframe([{"Population measure": k, "N": v} for k, v in result["counts"].items()], hide_index=True, width="stretch")
-    for caption, table in result["tables"].items():
-        st.markdown(f"#### {caption}")
-        st.dataframe(table, hide_index=isinstance(table.index, pd.RangeIndex), width="stretch")
-    for note in result["assumptions"]:
-        st.caption(note)
+    a, b, c = st.columns(3)
+    a.metric("Analysis observations", f"{result['counts']['Analysed observations']:,}")
+    dogs = result["counts"]["Distinct analysed dogs"]
+    b.metric("Unique dogs", f"{dogs:,}" if dogs is not None else "Not available")
+    c.metric("Incomplete observations excluded", f"{result['counts']['Observations excluded from analysis']:,}")
     main = result["tables"].get("Result")
     if main is not None and not main.empty:
         p = float(main["P-value"].iloc[0])
         alpha = exported["alpha"]
+        columns = [name for name in ("Effect measure", "Effect", "CI lower", "CI upper", "Odds ratio", "OR CI lower", "OR CI upper", "P-value") if name in main]
+        st.dataframe(main[columns], hide_index=True, width="stretch")
         st.write(
             f"The primary p-value ({p:.4g}) {'is below' if p < alpha else 'is at or above'} the specified alpha ({alpha:g}). "
             "Interpret the effect magnitude and uncertainty in context. Statistical evidence and clinical importance are separate questions."
         )
     if "Adjusted model" in result["tables"]:
+        model = result["tables"]["Adjusted model"]
+        effects = model[~model.Term.isin(("Intercept", "alpha"))]
+        if not effects.empty:
+            st.dataframe(effects[["Outcome", "Term", "Effect", "CI lower", "CI upper", "P-value"]].head(5),
+                         hide_index=True, width="stretch")
+            st.caption("First five model terms. Complete estimates appear under Statistical tables.")
         st.caption({
             MODELS[0]: "Effect is the odds ratio for the selected outcome versus its reference. Numeric predictors use a one-unit change.",
             MODELS[1]: "Effect is the expected outcome difference for a one-unit change or a contrast with the predictor reference.",
@@ -277,41 +367,21 @@ def show_results(result, exported):
             MODELS[4]: "Effect is the ratio of expected counts. Alpha is the estimated dispersion parameter.",
         }[exported["method"]])
     st.caption("A large p-value leaves uncertainty about the association. Clinical importance requires domain review.")
-    chart = chart_controls(result, exported)
-    config = {**exported, **({"chart": chart[1]} if chart else {})}
-    a, b, c = st.columns(3)
-    a.download_button("Results CSV", csv_results(result, config), "sccr-statistical-results.csv")
-    b.download_button("Summary Excel", excel_results(result, config), "sccr-statistical-summary.xlsx")
-    c.download_button("Analysis JSON", json.dumps(config, ensure_ascii=False, indent=2), "sccr-analysis.json")
-    st.download_button("Methodological summary", summary_text(config), "sccr-methods.txt")
-    st.download_button("Reproducibility bundle", replay_bundle(result, config, chart[0] if chart else None), "sccr-analysis.zip")
-    if chart and st.button("Prepare publication images"):
-        try:
-            png = vl_convert.vegalite_to_png(chart[0], scale=3)
-            svg = vl_convert.vegalite_to_svg(chart[0])
-            png, svg = image_metadata(png, svg, config)
-            left, right = st.columns(2)
-            left.download_button("Download PNG (3×)", png, "sccr-chart.png", "image/png", on_click="ignore")
-            right.download_button("Download SVG", svg, "sccr-chart.svg", "image/svg+xml", on_click="ignore")
-        except (ValueError, RuntimeError) as exc:
-            st.info(f"Image export unavailable: {exc}")
+    st.caption(LIMITATION)
 
 
 def show_statistical_analysis(connection, metadata):
     st.subheader(STAT_VIEW)
     st.caption(LIMITATION)
-    definitions = choose_populations(metadata)
-    if not definitions:
+    selected = choose_populations(metadata)
+    if not selected:
         return
-    info = DATABASE.stat()
-    snapshot = (info.st_size, info.st_mtime_ns)
-    population_key = hashlib.sha256(json.dumps([snapshot, definitions], sort_keys=True).encode("utf-8")).hexdigest()
-    cached = st.session_state.get("analysis_population_cache")
-    if cached is None or cached[0] != population_key:
-        with st.spinner("Loading study population…"):
-            cached = (population_key, *analysis_population(connection, definitions))
-        st.session_state["analysis_population_cache"] = cached
-    _, frame, candidates, index_excluded = cached
+    definitions, live = selected
+    snapshot = dataset_fingerprint()
+    with st.spinner("Loading study population…"):
+        population = study_population(snapshot, definitions, connection)
+    frame, candidates, index_excluded, _, _ = population
+    show_study_context(definitions, metadata, population, live=live)
     if frame.empty:
         st.info("No analysis observations match these populations.")
         return
@@ -331,3 +401,5 @@ def show_statistical_analysis(connection, metadata):
     state = st.session_state.get("analysis_result")
     if state and state[0] == fingerprint:
         show_results(state[1], state[2])
+    elif state:
+        st.info("The analysis settings or dataset changed. Run the analysis again to see updated results.")

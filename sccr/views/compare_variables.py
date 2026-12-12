@@ -8,8 +8,9 @@ import streamlit as st
 
 from sccr.data.morphology_families import FAMILY_CODES, VERSION
 from sccr.data.registry import AGE, ANATOMY, BEHAVIOR, DIAGNOSIS, DOG, MORPHOLOGY, MORPHOLOGY_CODE, identifier
+from sccr.views.context import research_context
 
-COMPARE_VIEW = "Compare variables"
+COMPARE_VIEW = "Compare Variables"
 AGE_LABEL = "Age at diagnosis"
 MORPHOLOGY_LABEL = "Tumour morphology"
 METHOD_LABEL = "Diagnostic method"
@@ -178,17 +179,15 @@ def show_compare_variables(connection, cohort, metadata):
     left, right = st.columns(2)
     rows = left.selectbox("Rows", [v for v in VARIABLES if v != st.session_state.compare_columns], key="compare_rows")
     columns = right.selectbox("Columns", [v for v in VARIABLES if v != rows], key="compare_columns")
-    age_bands = st.multiselect("Limit to age bands", AGE_CATEGORIES, placeholder="All ages")
-    measure = st.radio("Measure", MEASURES, horizontal=True)
+    age_bands = st.multiselect("Limit to age bands", AGE_CATEGORIES, placeholder="All ages", key="compare_age_bands")
+    measure = st.radio("Measure", MEASURES, horizontal=True, key="compare_measure")
     st.caption(
-        "All global cohort filters apply. Select behaviour code /3 (value 3) in the sidebar for malignant records only. "
+        "All global cohort filters apply. Select /3 Malignant in the sidebar for malignant records only. "
         "Select <1 year and 1–<2 years for ages 0 to <2."
     )
-    with st.expander("Applied cohort filters", expanded=True):
-        st.json({**{key: metadata[key] for key in (
-            "filters", "search", "diagnosis_years", "age_years", "include_unknown_age", "site_code_prefix",
-        )}, "comparison_age_bands": age_bands})
     data, record_total, dog_total = comparison_data(connection, cohort, rows, columns, age_bands)
+    research_context(metadata, record_total, dog_total,
+                     criteria=[f"Analysis age bands: {', '.join(age_bands)}"] if age_bands else [])
     st.caption(
         f"{record_total:,} records · {dog_total:,} distinct dogs. "
         "This table describes the selected cohort. Associations do not imply causality, population risk or diagnostic accuracy."

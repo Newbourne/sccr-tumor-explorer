@@ -170,8 +170,8 @@ def overlap(frames):
     ]
 
 
-def store_connection(path=STORE):
-    db = sqlite3.connect(path)
+def store_connection(path=None):
+    db = sqlite3.connect(path or STORE)
     db.row_factory = sqlite3.Row
     db.executescript("""
         CREATE TABLE IF NOT EXISTS cohorts (
@@ -186,7 +186,7 @@ def store_connection(path=STORE):
     return db
 
 
-def save_cohort(payload, cohort_id=None, path=STORE):
+def save_cohort(payload, cohort_id=None, path=None):
     now = datetime.now(timezone.utc).isoformat()
     with closing(store_connection(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
@@ -202,7 +202,7 @@ def save_cohort(payload, cohort_id=None, path=STORE):
     return cohort_id
 
 
-def list_cohorts(path=STORE, history=False):
+def list_cohorts(path=None, history=False):
     with closing(store_connection(path)) as db:
         return [
             {**json.loads(row["payload"]), "id": row["id"], "revision": row["revision"],
@@ -215,6 +215,6 @@ def list_cohorts(path=STORE, history=False):
         ]
 
 
-def archive_cohort(cohort_id, path=STORE):
+def archive_cohort(cohort_id, path=None):
     with closing(store_connection(path)) as db, db:
         db.execute("UPDATE cohorts SET deleted_at=? WHERE id=?", (datetime.now(timezone.utc).isoformat(), cohort_id))

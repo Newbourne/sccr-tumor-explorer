@@ -7,36 +7,32 @@ import sqlite3
 
 import streamlit as st
 
-from sccr.views.cohort_builder import show_cohort_builder
+from sccr.views.cohort_builder import show_cohort_builder, show_revision_history, show_saved_cohorts
 from sccr.data.cohorts import COHORT_VIEW, STAT_VIEW
 from sccr.views.compare_variables import COMPARE_VIEW, show_compare_variables
 from sccr.views.dog_timeline import TIMELINE_VIEW, open_dog_timeline, show_dog_timeline
 from sccr.views.research import DIAGNOSTIC_VIEW, cohort_summary, csv_download, show_comparison, show_diagnostic_comparison, show_overview
 from sccr.views.statistics import show_statistical_analysis
 from sccr.data.registry import (
-    AGE, ANATOMY, BEHAVIOR, BREED, DATABASE, DIAGNOSIS, DISPLAY_FIELDS, DOG, FILTERS, ROOT,
-    MORPH_CATEGORY, MORPHOLOGY, PRECISE_BREED, SITE, SORTS, cohort_where, connect,
-    filter_options, identifier, search,
+    AGE, BEHAVIOR, DATABASE, DIAGNOSIS, DISPLAY_FIELDS, DOG, FILTERS, ROOT,
+    MORPHOLOGY, SITE, SORTS, cohort_where, connect, search,
 )
 from sccr.views.young_onset import YOUNG_VIEW, show_young_onset
-from sccr.views.guide import GUIDE_VIEW, show_user_guide, tutorial_controls
+from sccr.views.guide import show_user_guide, tutorial_controls
+from sccr.views.context import (
+    FIELD_HELP, FILTER_GROUPS, FILTER_LABELS, dataset_fingerprint, display_value,
+    registry_controls, research_context, reset_filters,
+)
+from sccr.views.navigation import HELP_SECTIONS, HISTORY, HOME, OVERVIEW, RECORDS, SAVED_ANALYSES, SAVED_COHORTS, TEMPLATES, WIZARD, sidebar_navigation
+from sccr.views.templates import show_templates
+from sccr.views.wizard import show_wizard
+from sccr.views.workspace import show_home, show_saved_analyses
 
 PAGE_SIZE = 25
-FILTER_GROUPS = {
-    "Breed and demographics": {
-        BREED: "Grouped breed", PRECISE_BREED: "Specific breed", "Breed group": "Breed group",
-        "Sex": "Sex", "Age group": "Registry age group",
-    },
-    "Tumour characteristics": {
-        ANATOMY: "Anatomical region", SITE: "Site and subsite", MORPH_CATEGORY: "Morphology category",
-        MORPHOLOGY: "Morphology term", BEHAVIOR: "Tumour behaviour",
-    },
-    "Sample and analysis": {"Sample origin": "Sample origin", "Analysis": "Diagnostic method"},
-}
 COLUMN_LABELS = ("Diagnosis", "Tumour site", "Topography code", "Morphology", "Breed", "Sex", "Behaviour")
 FIELD_LABELS = {
     **dict(zip(DISPLAY_FIELDS, COLUMN_LABELS)),
-    **{field: label for fields in FILTER_GROUPS.values() for field, label in fields.items()},
+    **FILTER_LABELS,
     "Date of birth": "Date of birth",
     "Breed section": "Breed section",
     "Neutering status": "Neutering status",
@@ -45,38 +41,13 @@ FIELD_LABELS = {
     "Tumor topography site": "Tumour topography site",
     AGE: "Age in years",
 }
-VALUE_LABELS = {
-    "female": "Female", "male": "Male", "Cytology": "Cytology",
-    "Histopathology": "Histopathology", "Clinic": "Clinic", "Necropsy": "Necropsy",
-}
 SORT_LABELS = (
     "Workbook order", "Newest diagnosis first", "Oldest diagnosis first", "Tumour site A to Z",
 )
 
 
-def display_value(value):
-    return VALUE_LABELS.get(value, str(value))
-
 st.set_page_config(page_title="SCCR Tumor Explorer", page_icon="🔎", layout="wide")
 st.html(ROOT / "sccr" / "views" / "theme.css")
-st.html(
-    """
-    <header class="explorer-banner">
-        <h1>SCCR Tumor Explorer</h1>
-        <p>Swiss Canine Cancer Registry · Cohort research</p>
-        <p class="explorer-credit">Developed by Mateus Nascimento Villela</p>
-    </header>
-    """
-)
-
-
-def clear_filters():
-    st.session_state["query"] = ""
-    st.session_state["site_code_prefix"] = ""
-    for field in FILTERS:
-        st.session_state[field] = []
-    for key in ("limit_year", "limit_age", "include_unknown_age", "years", "ages"):
-        st.session_state.pop(key, None)
 
 
 def change_page(offset):
@@ -84,54 +55,43 @@ def change_page(offset):
 
 
 def cohort_controls(connection):
-    options = filter_options(connection)
-    diagnosis = identifier(DIAGNOSIS)
-    age = identifier(AGE)
-    bounds = connection.execute(
-        f"""SELECT MIN(substr({diagnosis}, 1, 4)), MAX(substr({diagnosis}, 1, 4)),
-        MIN(CASE WHEN typeof({age}) IN ('integer', 'real') THEN {age} END),
-        MAX(CASE WHEN typeof({age}) IN ('integer', 'real') THEN {age} END)
-        FROM tumors"""
-    ).fetchone()
-    source = dict(connection.execute("SELECT filename, imported_at FROM source").fetchone())
+    options, bounds, source = registry_controls(dataset_fingerprint(), connection)
     years = ages = None
     include_unknown_age = False
-    with st.sidebar:
-        st.header("Cohort filters")
-        st.button("Clear search and filters", on_click=clear_filters)
+    revision = st.session_state.get("filters_panel_revision", 0)
+    with st.sidebar.container(key=f"global-filter-panel-{revision}"), st.expander(
+        "Global exploration filters", expanded=st.session_state.get("filters_open", False),
+    ):
+        st.button("Reset global filters", on_click=reset_filters)
+        query = st.text_input(
+            "Search the cohort", placeholder="E.g. mammary, C50.9 or lipoma", key="query", max_chars=200,
+            help="Search by tumour site, morphology, code or breed. Every word must appear in a searchable field.",
+        )
         for group, fields in FILTER_GROUPS.items():
-            with st.expander(group, expanded=group == "Breed and demographics"):
-                for field, label in fields.items():
-                    st.multiselect(
-                        label, options[field], key=field, placeholder="All values", format_func=display_value,
-                    )
-                if group == "Tumour characteristics":
-                    site_code_prefix = st.text_input(
-                        "Topography code prefix", key="site_code_prefix", placeholder="C50.", max_chars=30,
-                        help="Matches the start of the topography code.",
-                    ).strip()
-        with st.expander("Diagnosis year and age"):
-            if bounds[0] is not None and st.checkbox("Limit diagnosis year", key="limit_year"):
-                year_min, year_max = int(bounds[0]), int(bounds[1])
-                years = (
-                    st.slider("Diagnosis years", year_min, year_max, (year_min, year_max), key="years")
-                    if year_min < year_max else (year_min, year_max)
+            st.markdown(f"**{group}**")
+            for field, label in fields.items():
+                st.multiselect(
+                    label, options[field], key=field, placeholder="All values", help=FIELD_HELP.get(field),
+                    format_func=lambda value, column=field: display_value(value, column),
                 )
-            if bounds[2] is not None and st.checkbox("Limit age at diagnosis", key="limit_age"):
-                age_min, age_max = math.floor(bounds[2]), math.ceil(bounds[3])
-                ages = (
-                    st.slider("Age in years", float(age_min), float(age_max), (float(age_min), float(age_max)), step=0.5, key="ages")
-                    if age_min < age_max else (age_min, age_max)
-                )
-                include_unknown_age = st.checkbox("Include records without a numeric age", key="include_unknown_age")
-        st.divider()
-        st.caption(f"Source workbook\n\n{source['filename']}\n\nImported at {source['imported_at']} UTC")
-
-    query = st.text_input(
-        "Search the cohort", placeholder="E.g. mammary, C50.9 or lipoma",
-        key="query", max_chars=200,
-        help="Search by tumour site, morphology, code or breed. Every word must appear in a searchable field.",
-    )
+        site_code_prefix = st.text_input(
+            "Topography code prefix", key="site_code_prefix", placeholder="C50.", max_chars=30,
+            help="Matches the start of the topography code.",
+        ).strip()
+        st.markdown("**Diagnosis year and age**")
+        if bounds[0] is not None and st.checkbox("Limit diagnosis year", key="limit_year"):
+            year_min, year_max = int(bounds[0]), int(bounds[1])
+            years = (
+                st.slider("Diagnosis years", year_min, year_max, (year_min, year_max), key="years")
+                if year_min < year_max else (year_min, year_max)
+            )
+        if bounds[2] is not None and st.checkbox("Limit age at diagnosis", key="limit_age"):
+            age_min, age_max = math.floor(bounds[2]), math.ceil(bounds[3])
+            ages = (
+                st.slider("Age in years", float(age_min), float(age_max), (float(age_min), float(age_max)), step=0.5, key="ages")
+                if age_min < age_max else (age_min, age_max)
+            )
+            include_unknown_age = st.checkbox("Include records without a numeric age", key="include_unknown_age")
     filters = {field: st.session_state[field] for field in FILTERS if st.session_state[field]}
     metadata = dict(
         source=source, search=query, filters=filters, diagnosis_years=years, age_years=ages,
@@ -154,7 +114,7 @@ def render_records(connection, cohort):
     table = [
         {"Source row": row["id"], **{
             label: (
-                str(row[field])[:10] if field == DIAGNOSIS else display_value(row[field])
+                str(row[field])[:10] if field == DIAGNOSIS else display_value(row[field], field)
             ) if row[field] is not None else None
             for field, label in zip(DISPLAY_FIELDS, COLUMN_LABELS)
         }}
@@ -191,61 +151,50 @@ def render_records(connection, cohort):
         )
         fields = "".join(
             f"<div><dt>{escape(FIELD_LABELS.get(field, field))}</dt><dd>"
-            f"{escape(display_value(record[field])) if record[field] is not None else '—'}</dd></div>"
+            f"{escape(display_value(record[field], field)) if record[field] is not None else '—'}</dd></div>"
             for field in record.keys() if field != "id"
         )
         st.markdown(f'<dl class="record-fields">{fields}</dl>', unsafe_allow_html=True)
 
 
 def render_explorer(connection):
+    view = sidebar_navigation()
     cohort, metadata = cohort_controls(connection)
     tutorial_controls()
-    view = st.radio(
-        "Research view",
-        ("Overview", "Breed comparison", DIAGNOSTIC_VIEW, "Records", YOUNG_VIEW, TIMELINE_VIEW, COMPARE_VIEW,
-         COHORT_VIEW, STAT_VIEW, GUIDE_VIEW),
-        horizontal=True, key="research_view",
-    )
-    if view == COHORT_VIEW:
-        show_cohort_builder(connection, cohort, metadata)
+    pages = {
+        HOME: (show_home, connection, metadata),
+        WIZARD: (show_wizard, connection, metadata),
+        TEMPLATES: (show_templates,),
+        COHORT_VIEW: (show_cohort_builder, connection, cohort, metadata),
+        SAVED_COHORTS: (show_saved_cohorts, connection),
+        SAVED_ANALYSES: (show_saved_analyses,),
+        HISTORY: (show_revision_history,),
+        STAT_VIEW: (show_statistical_analysis, connection, metadata),
+        COMPARE_VIEW: (show_compare_variables, connection, cohort, metadata),
+        YOUNG_VIEW: (show_young_onset, connection, metadata),
+        TIMELINE_VIEW: (show_dog_timeline, connection, metadata),
+        DIAGNOSTIC_VIEW: (show_diagnostic_comparison, connection, metadata),
+    }
+    if view in HELP_SECTIONS:
+        show_user_guide(connection, metadata, view)
         return
-    if view == STAT_VIEW:
-        show_statistical_analysis(connection, metadata)
-        return
-    if view == GUIDE_VIEW:
-        show_user_guide(connection, metadata)
-        return
-    if view == COMPARE_VIEW:
-        show_compare_variables(connection, cohort, metadata)
-        return
-    if view == YOUNG_VIEW:
-        show_young_onset(connection, metadata)
-        return
-    if view == TIMELINE_VIEW:
-        show_dog_timeline(connection)
-        return
-    if view == DIAGNOSTIC_VIEW:
-        show_diagnostic_comparison(connection, metadata, FIELD_LABELS, display_value)
+    if view in pages:
+        render, *args = pages[view]
+        render(*args)
         return
 
     summary = cohort_summary(connection, cohort)
-    records, dogs, breeds = st.columns(3)
-    records.metric("Tumour records", f"{summary['records']:,}", border=True)
-    dogs.metric("Distinct dogs", f"{summary['dogs']:,}", border=True)
-    breeds.metric("Grouped breeds", f"{summary['breeds']:,}", border=True)
-    st.caption(
-        "Totals describe tumour records and dogs with recorded tumours. "
-        "Population incidence and breed risk require a population-at-risk denominator."
-    )
+    st.subheader(view)
+    research_context(metadata, summary["records"], summary["dogs"])
     if not summary["records"]:
         st.info("No records match. Clear a filter or broaden the search.")
         return
 
-    if view == "Overview":
-        show_overview(connection, cohort, summary)
-    elif view == "Breed comparison":
+    if view in (OVERVIEW, "Temporal Trends"):
+        show_overview(connection, cohort, summary, temporal_only=view == "Temporal Trends")
+    elif view == "Breed Comparison":
         show_comparison(connection, cohort, metadata)
-    else:
+    elif view == RECORDS:
         render_records(connection, cohort)
 
 

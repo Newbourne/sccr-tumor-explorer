@@ -8,8 +8,9 @@ import streamlit as st
 
 from sccr.data.morphology_families import FAMILY_BY_CODE, REGISTRY_SOURCE, SOURCE, VERSION
 from sccr.data.registry import AGE, BEHAVIOR, DOG, MORPHOLOGY, MORPHOLOGY_CODE, cohort_where, identifier
+from sccr.views.context import research_context, without_filters
 
-YOUNG_VIEW = "Young-onset tumour profile"
+YOUNG_VIEW = "Young-onset Tumour Profile"
 BANDS = {
     "0 to <2 years": (0, 2),
     "2 to <6 years": (2, 6),
@@ -94,16 +95,19 @@ def show_young_onset(connection, metadata):
         "The <1 and <3 year sensitivity bands overlap the main analysis and must not be added together."
     )
     totals, profile, settings = young_onset_data(connection, metadata)
-    st.caption(
-        "Sidebar age, diagnostic method and tumour behaviour selections are ignored here. "
-        f"Excluded for missing, non-numeric or negative age: {settings['excluded_invalid_age_records']:,} tumour records."
-    )
-    with st.expander("Applied cohort filters"):
-        st.json({key: settings[key] for key in ("filters", "search", "diagnosis_years", "site_code_prefix")}, expanded=True)
-    st.dataframe(totals, hide_index=True, width="stretch")
     left, right = st.columns(2)
     band = left.selectbox("Age band", list(BANDS))
     level = right.radio("View by", ("Family", "Original term"), horizontal=True)
+    total = next(item for item in totals if item["Age band"] == band and item["Method"] == "All methods")
+    research_context(
+        without_filters(metadata, (*IGNORED, AGE)), total["Tumour records"], total["Distinct dogs"],
+        population=band, source="Template-specific age band · all methods",
+        notes=("Global age, registry age group, diagnostic method and tumour behaviour are overridden by this profile.",),
+        criteria=(
+            f"Family profile: /3 Malignant, with separate method denominators. Excluded for invalid age: {settings['excluded_invalid_age_records']:,}.",
+        ),
+    )
+    st.dataframe(totals, hide_index=True, width="stretch")
     selected = profile[profile["Age band"].eq(band) & profile["Level"].eq(level)].copy()
     if selected.empty:
         st.info("No malignant tumour records for this view.")

@@ -7,8 +7,10 @@ import pandas as pd
 import streamlit as st
 
 from sccr.data.registry import AGE, BEHAVIOR, DIAGNOSIS, DOG, MORPHOLOGY, MORPHOLOGY_CODE, SITE, SITE_CODE, identifier
+from sccr.views.context import research_context
+from sccr.views.navigation import navigate
 
-TIMELINE_VIEW = "Dog timeline"
+TIMELINE_VIEW = "Dog Timeline"
 TIMELINE_FIELDS = (
     DIAGNOSIS, AGE, "Analysis", "Sample origin", SITE_CODE, SITE,
     MORPHOLOGY_CODE, MORPHOLOGY, BEHAVIOR,
@@ -52,7 +54,7 @@ def dog_timeline(connection, dog_id):
 def open_dog_timeline(dog_id):
     st.session_state["timeline_dog_id"] = str(dog_id)
     reset_dog_selection()
-    st.session_state["research_view"] = TIMELINE_VIEW
+    navigate(TIMELINE_VIEW)
 
 
 def reset_dog_selection():
@@ -73,7 +75,7 @@ def dog_choices(connection, prefix):
     ).fetchall()
 
 
-def show_dog_timeline(connection):
+def show_dog_timeline(connection, metadata=None):
     st.subheader(TIMELINE_VIEW)
     st.caption("The timeline includes every tumour record for this dog, including records outside the filtered cohort.")
     prefix = st.text_input(
@@ -100,7 +102,11 @@ def show_dog_timeline(connection):
         st.info("No tumour records found for this identifier.")
         return
 
-    st.metric("Tumour records", f"{len(dated) + len(undated):,}")
+    research_context(
+        {"source": (metadata or {}).get("source", {})}, len(dated) + len(undated), 1,
+        population=f"Dog {dog_id}", source="Complete individual history", editable=False,
+        notes=("All global exploration filters are ignored for this timeline.",),
+    )
     st.caption(
         "Same-day records, repeated diagnoses and different anatomical sites are displayed for review. "
         "Recurrence, metastasis and multiple primary tumours require independent review."

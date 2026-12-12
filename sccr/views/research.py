@@ -9,6 +9,7 @@ import pandas as pd
 import streamlit as st
 
 from sccr.data.registry import AGE, ANATOMY, BEHAVIOR, BREED, DIAGNOSIS, DOG, MORPH_CATEGORY, MORPHOLOGY, SITE, cohort_where, identifier
+from sccr.views.context import research_context, without_filters
 
 DIMENSIONS = {
     "Anatomical region": ANATOMY,
@@ -19,7 +20,7 @@ DIMENSIONS = {
 }
 DOG_COUNT = f"COUNT(DISTINCT {identifier(DOG)})"
 YEAR = f"substr({identifier(DIAGNOSIS)}, 1, 4)"
-DIAGNOSTIC_VIEW = "Diagnostic method comparison"
+DIAGNOSTIC_VIEW = "Diagnostic Method Comparison"
 DIAGNOSTIC_SCENARIOS = (
     ("Cytology + histopathology", ("Cytology", "Histopathology")),
     ("Histopathology only", ("Histopathology",)),
@@ -60,34 +61,15 @@ def diagnostic_comparison(connection, metadata):
     return results, filters
 
 
-def show_diagnostic_comparison(connection, metadata, field_labels, display_value):
+def show_diagnostic_comparison(connection, metadata):
     st.subheader(DIAGNOSTIC_VIEW)
-    results, filters = diagnostic_comparison(connection, metadata)
-    st.caption(
-        "This comparison applies the cohort search and filters except Diagnostic method and Tumour behaviour. "
-        "Each scenario specifies the diagnostic methods and counts all tumour behaviours."
+    results, _ = diagnostic_comparison(connection, metadata)
+    research_context(
+        without_filters(metadata, ("Analysis", BEHAVIOR)), results[0]["Records"], results[0]["Distinct dogs"],
+        source="Global filters with diagnostic scenarios",
+        notes=("Global diagnostic method and tumour behaviour are overridden. Each scenario assigns methods and counts all behaviours.",),
+        criteria=("Eligible methods: cytology and histopathology.", "Malignant proportion denominator: benign /0 plus malignant /3."),
     )
-    with st.expander("Applied cohort filters", expanded=True):
-        applied = {
-            field_labels.get(field, field): ", ".join(map(display_value, values))
-            for field, values in filters.items()
-        }
-        if metadata["search"].strip():
-            applied["Search"] = metadata["search"]
-        if metadata["site_code_prefix"]:
-            applied["Topography code prefix"] = metadata["site_code_prefix"]
-        if years := metadata["diagnosis_years"]:
-            applied["Diagnosis years"] = f"{years[0]}–{years[1]}"
-        if ages := metadata["age_years"]:
-            unknown = "included" if metadata["include_unknown_age"] else "excluded"
-            applied["Age in years"] = f"{ages[0]:g}–{ages[1]:g} (unknown age {unknown})"
-        if applied:
-            st.dataframe(
-                [{"Filter": field, "Applied values": value} for field, value in applied.items()],
-                hide_index=True, width="stretch",
-            )
-        else:
-            st.write("No cohort search or sidebar filters applied.")
 
     for column, result in zip(st.columns(2), results):
         with column.container(border=True):
@@ -169,13 +151,18 @@ def csv_download(connection, cohort):
     return output.getvalue().encode("utf-8-sig")
 
 
-def show_overview(connection, cohort, summary):
+def show_overview(connection, cohort, summary, *, temporal_only=False):
     where, parameters = cohort
     yearly = pd.read_sql_query(
         f"""SELECT {YEAR} AS Year, COUNT(*) AS Records, {DOG_COUNT} AS Dogs
         FROM tumors {where} GROUP BY Year ORDER BY Year""",
         connection, params=parameters,
     )
+    if temporal_only:
+        st.caption("Yearly registry submissions reflect the selected records. Their counts do not measure population incidence.")
+        show_yearly_records(yearly)
+        st.dataframe(yearly.rename(columns={"Year": "Diagnosis year", "Dogs": "Distinct dogs"}), hide_index=True, width="stretch")
+        return
     region = identifier(ANATOMY)
     sites = pd.read_sql_query(
         f"""SELECT {region} AS Region, COUNT(*) AS Records, {DOG_COUNT} AS Dogs
@@ -184,22 +171,26 @@ def show_overview(connection, cohort, summary):
     )
     st.subheader("Cohort overview")
     st.caption(
-        f"{summary['missing_ages']:,} records have no numeric age and "
+        f"{summary['breeds']:,} grouped breeds · {summary['missing_ages']:,} records have no numeric age and "
         f"{summary['missing_ids']:,} records have no dog identifier."
     )
     left, right = st.columns(2)
     with left:
-        st.markdown("#### Records by diagnosis year")
-        dated = yearly[yearly["Year"].notna()].copy()
-        if dated.empty:
-            st.info("This cohort has no recorded diagnosis years.")
-        else:
-            years = dated["Year"].astype(int)
-            dated = dated.set_index(years).reindex(range(years.min(), years.max() + 1), fill_value=0)
-            st.bar_chart(dated["Records"].rename("Records").rename_axis("Diagnosis year"), color="#58D6B9")
+        show_yearly_records(yearly)
     with right:
         st.markdown("#### Most frequently recorded anatomical regions")
         st.dataframe(sites.rename(columns=TABLE_LABELS), hide_index=True, width="stretch")
+
+
+def show_yearly_records(yearly):
+    st.markdown("#### Records by diagnosis year")
+    dated = yearly[yearly["Year"].notna()].copy()
+    if dated.empty:
+        st.info("This cohort has no recorded diagnosis years.")
+        return
+    years = dated["Year"].astype(int)
+    dated = dated.set_index(years).reindex(range(years.min(), years.max() + 1), fill_value=0)
+    st.bar_chart(dated["Records"].rename_axis("Diagnosis year"), color="#58D6B9")
 
 
 def show_comparison(connection, cohort, metadata):

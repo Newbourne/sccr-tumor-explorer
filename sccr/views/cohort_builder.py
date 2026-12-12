@@ -13,7 +13,9 @@ from sccr.data.cohorts import (
     archive_cohort, field_expressions, global_query, list_cohorts, load_cohort, overlap, save_cohort,
     validate_definition,
 )
-from sccr.data.registry import identifier
+from sccr.data.registry import AGE, ANATOMY, BEHAVIOR, BREED, MORPHOLOGY, identifier
+from sccr.views.context import FIELD_HELP, FILTER_LABELS, dataset_fingerprint, display_value, registry_controls, research_context, rule_text
+from sccr.views.navigation import HISTORY, WIZARD, navigate, nav_button
 
 
 def rule(field, op, value):
@@ -44,6 +46,14 @@ def fresh_definition(template="Blank"):
 def open_editor(payload):
     st.session_state["builder_draft"] = deepcopy(payload)
     st.session_state["builder_editor"] = st.session_state.get("builder_editor", 0) + 1
+
+
+def restore_cohort(payload):
+    open_editor({
+        **payload,
+        "include": deepcopy(payload.get("advanced_include", payload["include"])),
+    })
+    navigate(COHORT_VIEW)
 
 
 def edit_group(group, fields, key, connection, depth=0):
@@ -140,7 +150,8 @@ def preview(matching, selected, eligible, unit):
         st.altair_chart(chart, width="stretch")
         st.dataframe(selected.replace(r"^\s*$", pd.NA, regex=True).isna().sum().rename("Missing").rename_axis("Field").reset_index(),
                      hide_index=True, width="stretch")
-    st.dataframe(selected.head(100), hide_index=True, width="stretch")
+    with st.expander("Preview first 100 analysis observations"):
+        st.dataframe(selected.head(100), hide_index=True, width="stretch")
 
 
 def compare_saved(connection, saved):
@@ -209,38 +220,119 @@ def compare_saved(connection, saved):
 
 
 def analyse_cohort(definition):
+    if st.session_state.pop("wizard_return", False) and "wizard" in st.session_state:
+        wizard = st.session_state["wizard"]
+        wizard.update(captured=[deepcopy(definition)], population_kind="Captured study definition",
+                      unit=definition["unit"], anchor=definition["anchor"], step=2, revision=wizard["revision"] + 1)
+        navigate(WIZARD)
+        return
     st.session_state["analysis_handoff"] = deepcopy(definition)
     st.session_state["analysis-source-True"] = "Cohort from Builder"
-    st.session_state["research_view"] = STAT_VIEW
+    for key in ("stat-config-unit-Cohort from Builder", "stat-config-anchor-Cohort from Builder"):
+        st.session_state.pop(key, None)
+    navigate(STAT_VIEW)
+
+
+def show_saved_cohorts(connection):
+    st.subheader("Saved Cohorts")
+    saved = list_cohorts()
+    if not saved:
+        st.info("No saved cohorts yet. Build a cohort and save it to use it again.")
+        nav_button("Create a cohort", COHORT_VIEW, primary=True)
+        return
+    options = {f"{item['name']} · {item['id'][:6]}": item for item in saved}
+    selected = options[st.selectbox("Saved cohort", options)]
+    st.write(selected.get("description") or selected.get("objective") or "No description saved.")
+    st.caption(f"Inclusion: {rule_text(selected['include'])} · Exclusion: {rule_text(selected['exclude'])}")
+    left, right = st.columns(2)
+    left.button("Open saved cohort", on_click=restore_cohort, args=(selected,), type="primary")
+    right.button("Analyse This Cohort", on_click=analyse_cohort, args=(selected,))
+    with st.expander("Compare saved cohorts"):
+        compare_saved(connection, saved)
+
+
+def show_revision_history():
+    st.subheader(HISTORY)
+    history = list_cohorts(history=True)
+    if not history:
+        st.info("Your saved cohort revisions will appear here.")
+        return
+    st.dataframe([{k: c.get(k) for k in ("name", "id", "revision", "created_at", "saved_at", "deleted_at", "counts", "source")}
+                  for c in history], hide_index=True, width="stretch")
+    st.download_button("Download revision history", json.dumps(history, ensure_ascii=False, indent=2), "cohort-revisions.json")
+
+
+BASIC_CHOICES = (
+    ("Breed", BREED), ("Sex", "Sex"), ("Tumour behaviour", BEHAVIOR), ("Tumour morphology", MORPHOLOGY),
+    ("Anatomical region", ANATOMY), ("Diagnostic method", "Analysis"),
+)
+
+
+def simple_rules(basic):
+    rules = [
+        rule(name, "Is one of", [str(value) for value in basic[name]])
+        for name, _ in BASIC_CHOICES if basic.get(name)
+    ]
+    if basic.get("age"):
+        lower, upper = basic["age"]
+        rules += [rule("Age at diagnosis", "At least", lower), rule("Age at diagnosis", "Less than", upper)]
+    if basic.get("year"):
+        rules.append(rule("Diagnosis year", "Between", list(basic["year"])))
+    return rules
+
+
+def basic_criteria(draft, key, options, bounds):
+    defaults = draft.get("basic_criteria", {})
+    with st.form(f"{key}-basic", border=False):
+        left, right = st.columns(2)
+        selected = {}
+        for i, (name, field) in enumerate(BASIC_CHOICES):
+            values = options.get(field, [])
+            if not values:
+                continue
+            selected[name] = (left if i % 2 == 0 else right).multiselect(
+                FILTER_LABELS.get(field, name), values, help=FIELD_HELP.get(field),
+                default=[value for value in defaults.get(name, []) if value in values],
+                format_func=lambda value, col=field: display_value(value, col),
+            )
+        limit_age = left.checkbox("Limit age", bool(defaults.get("age")))
+        minimum, maximum = left.columns(2)
+        age_min, age_max = defaults.get("age") or [0, 2]
+        lower = minimum.number_input("Minimum age (inclusive)", min_value=0.0, value=float(age_min))
+        upper = maximum.number_input("Maximum age (exclusive)", min_value=0.0, value=float(age_max))
+        limit_year = right.checkbox("Limit diagnosis years", bool(defaults.get("year")))
+        start, end = right.columns(2)
+        from_year, to_year = defaults.get("year") or [int(bounds[0] or 2008), int(bounds[1] or 2020)]
+        years = [start.number_input("First year", 1800, 2200, from_year), end.number_input("Last year", 1800, 2200, to_year)]
+        if st.form_submit_button("Apply eligibility filters"):
+            if (limit_age and lower >= upper) or (limit_year and years[0] > years[1]):
+                st.error("Enter an increasing age range or a valid diagnosis period.")
+            else:
+                draft["basic_criteria"] = {**selected, "age": [lower, upper] if limit_age else None,
+                                           "year": years if limit_year else None}
+
+
+@st.cache_data(max_entries=8, show_spinner=False)
+def preview_selection(fingerprint, selection, definition, _connection):
+    return load_cohort(_connection, selection, definition)
 
 
 def show_cohort_builder(connection, cohort, metadata):
     st.subheader(COHORT_VIEW)
-    st.caption("Build inclusion and exclusion groups. Each cohort stores a snapshot of its global filter settings.")
     fields = field_expressions(connection)
-    saved = list_cohorts()
-    mode = st.radio("Cohort workspace", ("Build or edit", "Compare saved cohorts", "Revision history"), horizontal=True)
-    if mode == "Compare saved cohorts":
-        compare_saved(connection, saved)
-        return
-    if mode == "Revision history":
-        history = list_cohorts(history=True)
-        st.dataframe([{k: c.get(k) for k in ("name", "id", "revision", "created_at", "saved_at", "deleted_at", "counts", "source")}
-                      for c in history], hide_index=True, width="stretch")
-        if history:
-            st.download_button("Download revision history", json.dumps(history, ensure_ascii=False, indent=2), "cohort-revisions.json")
-        return
+    fingerprint = dataset_fingerprint()
+    options, bounds, _ = registry_controls(fingerprint, connection)
     if "builder_draft" not in st.session_state:
         open_editor(fresh_definition())
-    left, right = st.columns(2)
+    st.markdown("#### 1. Define eligibility")
+    left, right = st.columns([2, 1], vertical_alignment="bottom")
     templates = [name for name, rules in TEMPLATES.items() if all(r["field"] in fields for r in rules)]
     template = left.selectbox("Template", templates)
-    left.button("Use template", on_click=open_editor, args=(fresh_definition(template),))
-    options = {f"{c['name']} · {c['id'][:6]}": c for c in saved}
-    loaded = right.selectbox("Saved cohort", list(options), index=None)
-    right.button("Open saved cohort", disabled=loaded is None, on_click=open_editor, args=(options.get(loaded),))
-    uploaded = st.file_uploader("Import cohort definition", type="json")
-    if uploaded and st.button("Load uploaded definition"):
+    right.button("Use template", on_click=open_editor, args=(fresh_definition(template),))
+    with st.expander("Import a cohort definition"):
+        uploaded = st.file_uploader("Import cohort definition", type="json")
+        submitted = uploaded and st.button("Load uploaded definition")
+    if submitted:
         try:
             candidate = json.loads(uploaded.getvalue())
             validate_definition(candidate, fields)
@@ -257,51 +349,70 @@ def show_cohort_builder(connection, cohort, metadata):
             st.error(f"Unable to import cohort: {exc}")
     draft = st.session_state.builder_draft
     key = f"builder-{st.session_state.builder_editor}"
-    draft["name"] = st.text_input("Cohort name", draft["name"], key=f"{key}-name")
-    draft["description"] = st.text_area("Description", draft["description"], key=f"{key}-description")
-    draft["objective"] = st.text_input("Research objective", draft["objective"], key=f"{key}-objective")
+    basic_criteria(draft, key, options, bounds)
     draft["unit"] = st.radio("Unit of analysis", UNITS, index=UNITS.index(draft["unit"]), key=f"{key}-unit", horizontal=True)
     if draft["unit"] == UNITS[1]:
         draft["anchor"] = st.selectbox("Dog index diagnosis", ANCHORS, index=ANCHORS.index(draft["anchor"]), key=f"{key}-anchor")
         st.caption("The rule selects one qualifying dated record per dog, with source row breaking date ties. It does not establish the first lifetime diagnosis.")
-    with st.expander("Inclusion rules", expanded=True):
+    with st.expander("Advanced criteria"):
+        st.markdown("**Inclusion rules**")
         edit_group(draft["include"], fields, f"{key}-include", connection)
-    with st.expander("Exclusion rules"):
+        st.markdown("**Exclusion rules**")
         edit_group(draft["exclude"], fields, f"{key}-exclude", connection)
     saved_filters = draft.get("global_filters")
     use_saved = saved_filters is not None and st.checkbox("Use saved global filters", True, key=f"{key}-filters")
     current = saved_filters if use_saved else metadata
     selection = global_query(current) if use_saved else cohort
-    with st.expander("Effective global filters"):
-        st.json(current)
+    extra = simple_rules(draft.get("basic_criteria", {}))
+    include = draft["include"]
+    if extra:
+        include = {"join": "AND", "children": [*([include] if include.get("children") or "field" in include else []), *extra]}
+    definition = {"include": include, "exclude": draft["exclude"], "unit": draft["unit"], "anchor": draft["anchor"]}
     try:
         with st.spinner("Evaluating cohort…"):
-            matching, selected = load_cohort(connection, selection, draft)
+            matching, selected = preview_selection(fingerprint, selection, definition, connection)
     except (KeyError, ValueError) as exc:
         st.info(str(exc))
         return
     where, parameters = selection
     eligible = connection.execute(f"SELECT COUNT(*) FROM tumors {where}", parameters).fetchone()[0]
+    st.markdown("#### 2. Review the population")
+    research_context(
+        {**current, "source": metadata["source"]}, len(matching),
+        int(matching[DOG_KEY].nunique()) if DOG_KEY in matching else None,
+        source="Saved global filters" if use_saved else "Global exploration filters plus builder criteria",
+        population=draft["name"] or "Draft cohort", unit=draft["unit"], editable=not use_saved,
+        criteria=(f"Inclusion: {rule_text(include)}", f"Exclusion: {rule_text(draft['exclude'])}",
+                  f"Excluded by index selection: {len(matching) - len(selected):,}"),
+    )
     preview(matching, selected, eligible, draft["unit"])
     counts = {"records": len(matching), "observations": len(selected),
               "dogs": int(matching[DOG_KEY].nunique()) if DOG_KEY in matching else None}
     if draft.get("counts") and (draft["counts"] != counts or draft.get("source") != metadata["source"]):
         st.info(f"Saved snapshot: {draft['counts']}. Current snapshot: {counts}. Review the dataset and filter settings.")
-    payload = {**{k: draft[k] for k in ("name", "description", "objective", "unit", "anchor", "include", "exclude")},
-               "source": metadata["source"], "global_filters": current, "counts": counts}
-    buttons = st.columns(3)
+    st.markdown("#### 3. Save or analyse")
+    draft["name"] = st.text_input("Cohort name", draft["name"], key=f"{key}-name")
+    with st.expander("Notes and cohort management"):
+        draft["description"] = st.text_area("Description", draft["description"], key=f"{key}-description")
+        draft["objective"] = st.text_input("Research objective", draft["objective"], key=f"{key}-objective")
+        duplicate = st.button("Duplicate as new", disabled=not draft["name"].strip())
+        archive = draft.get("id") and st.checkbox("Confirm removing this cohort from the active list", key=f"{key}-archive")
+        delete = st.button("Delete cohort", key=f"{key}-delete") if archive else False
+    payload = {**definition, **{k: draft[k] for k in ("name", "description", "objective")},
+               "source": metadata["source"], "global_filters": current, "counts": counts,
+               "basic_criteria": draft.get("basic_criteria", {}), "advanced_include": draft["include"]}
+    buttons = st.columns(2)
     if buttons[0].button("Save cohort", disabled=not draft["name"].strip()):
         cohort_id = save_cohort(payload, draft.get("id"))
-        open_editor(next(c for c in list_cohorts() if c["id"] == cohort_id))
+        restore_cohort(next(c for c in list_cohorts() if c["id"] == cohort_id))
         st.rerun()
-    if buttons[1].button("Duplicate as new", disabled=not draft["name"].strip()):
+    if duplicate:
         cohort_id = save_cohort({**payload, "name": f"{draft['name']} copy"})
-        open_editor(next(c for c in list_cohorts() if c["id"] == cohort_id))
+        restore_cohort(next(c for c in list_cohorts() if c["id"] == cohort_id))
         st.rerun()
-    buttons[2].button("Analyse This Cohort", on_click=analyse_cohort, args=(payload,))
+    buttons[1].button("Analyse This Cohort", on_click=analyse_cohort, args=(payload,), type="primary")
     st.download_button("Export cohort definition", json.dumps(payload, ensure_ascii=False, indent=2), "sccr-cohort.json")
-    if draft.get("id") and st.checkbox("Confirm removing this cohort from the active list", key=f"{key}-archive"):
-        if st.button("Delete cohort", key=f"{key}-delete"):
-            archive_cohort(draft["id"])
-            open_editor(fresh_definition())
-            st.rerun()
+    if delete:
+        archive_cohort(draft["id"])
+        open_editor(fresh_definition())
+        st.rerun()

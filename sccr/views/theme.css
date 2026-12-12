@@ -3,27 +3,6 @@
     padding-top: 2.5rem;
 }
 
-.explorer-banner {
-    background: #152c2d;
-    color: #f0faf7;
-    padding: clamp(1.25rem, 3vw, 2rem);
-    border: 1px solid #2d514c;
-    border-left: .25rem solid #58d6b9;
-    border-radius: .5rem;
-    margin-bottom: .5rem;
-}
-
-.explorer-banner p { margin: 0; color: #c0e5d9; }
-.explorer-banner .explorer-credit { margin-top: .5rem; color: #9adacb; font-size: .875rem; }
-.explorer-banner h1 {
-    color: inherit;
-    font-size: clamp(1.75rem, 4vw, 3rem);
-    line-height: 1.15;
-    letter-spacing: -.04em;
-    margin: 0 0 .5rem;
-    padding: 0;
-}
-
 .record-fields {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
@@ -33,8 +12,7 @@
 .record-fields dt { font-size: .875rem; font-weight: 600; color: #a6c5c0; }
 .record-fields dd { margin: .25rem 0 0; overflow-wrap: anywhere; }
 
-:is(.stButton, .stDownloadButton, .stLinkButton) :is(button, a),
-.st-key-research_view [role="radiogroup"] label {
+:is(.stButton, .stDownloadButton, .stLinkButton) :is(button, a) {
     --control-border: #3d595c;
     --control-surface: #1a282e;
     --control-text: #e6f1ef;
@@ -51,34 +29,10 @@
     transition: background-color .15s ease, border-color .15s ease;
 }
 
-.st-key-research_view [role="radiogroup"] {
-    display: flex;
-    flex-wrap: wrap;
-    gap: .5rem;
-    padding: .625rem;
-    border: 1px solid #2e4248;
-    border-radius: .625rem;
-    background: #141f24;
-}
-
-.st-key-research_view [role="radiogroup"] label {
-    display: inline-flex;
-    align-items: center;
-    margin: 0;
-    cursor: pointer;
-}
-
-:is(.stButton, .stDownloadButton, .stLinkButton) :is(button:not(:disabled), a):hover,
-.st-key-research_view [role="radiogroup"] label:hover {
+:is(.stButton, .stDownloadButton, .stLinkButton) :is(button:not(:disabled), a):hover {
     border-color: var(--control-accent);
     background-color: #263c40;
     color: var(--control-text);
-}
-
-.st-key-research_view [role="radiogroup"] label:has(input:checked) {
-    border-color: var(--control-accent);
-    background-color: #23423d;
-    color: #d5fff2;
 }
 
 .stButton button[data-testid="stBaseButton-primary"]:not(:disabled) {
@@ -97,8 +51,7 @@
     color: #b5f1e2;
 }
 
-:is(.stButton, .stDownloadButton, .stLinkButton) :is(button, a):focus-visible,
-.st-key-research_view [role="radiogroup"] label:has(input:focus-visible) {
+:is(.stButton, .stDownloadButton, .stLinkButton) :is(button, a):focus-visible {
     outline: 2px solid var(--control-accent);
     outline-offset: 2px;
 }
@@ -110,11 +63,6 @@
     cursor: not-allowed;
 }
 
-@media (max-width: 640px) {
-    .st-key-research_view [role="radiogroup"] label { flex: 1 1 9rem; }
-}
-
 @media (prefers-reduced-motion: reduce) {
-    :is(.stButton, .stDownloadButton, .stLinkButton) :is(button, a),
-    .st-key-research_view [role="radiogroup"] label { transition: none; }
+    :is(.stButton, .stDownloadButton, .stLinkButton) :is(button, a) { transition: none; }
 }

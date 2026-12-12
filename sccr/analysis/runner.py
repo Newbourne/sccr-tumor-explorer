@@ -35,10 +35,15 @@ def derive_outcomes(population, config):
     return population
 
 
-def analysis_population(connection, definitions):
+def analysis_population(connection, definitions, *, context=False):
     parts, records, exclusions = [], 0, 0
+    source_rows, source_dogs = set(), set()
     for index, definition in enumerate(definitions):
         matching, selected = load_cohort(connection, global_query(definition["global_filters"]), definition)
+        if context:
+            source_rows.update(matching["Source row"])
+            if DOG_KEY in matching:
+                source_dogs.update(matching[DOG_KEY].dropna())
         if definition["unit"] == "Individual dog" and "Tumour morphology" in matching:
             terms = matching.dropna(subset=["Tumour morphology"]).groupby(DOG_KEY)["Tumour morphology"].agg(frozenset)
             selected = selected.assign(**{QUALIFYING_TERMS: selected[DOG_KEY].map(terms)})
@@ -46,7 +51,8 @@ def analysis_population(connection, definitions):
         exclusions += len(matching) - len(selected)
         label = f"{index + 1}. {definition['name'] or 'Current cohort'}"
         parts.append(selected.assign(**{MEMBERSHIP: label}))
-    return pd.concat(parts, ignore_index=True), records, exclusions
+    result = pd.concat(parts, ignore_index=True), records, exclusions
+    return (*result, len(source_rows), len(source_dogs)) if context else result
 
 
 def run_analysis(connection, config):
