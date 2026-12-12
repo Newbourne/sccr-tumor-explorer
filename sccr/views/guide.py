@@ -16,7 +16,7 @@ REPOSITORY = "https://github.com/Newbourne/sccr-tumor-explorer"
 WALKTHROUGH = (
     ("Find your way around", "Use the research view selector to switch between overview, records, comparisons, timelines and the research tools."),
     ("Define the eligible population", "Use the sidebar and search box to narrow the registry. Check how many records and distinct dogs remain."),
-    ("Inspect the records", "Open Registros to review source rows or use Compare variables to examine cross-tabulated counts and denominators."),
+    ("Inspect the records", "Open Records to review source rows or use Compare variables to examine cross-tabulated counts and denominators."),
     ("Build a study cohort", "Add inclusion and exclusion rules in Cohort Builder. Use groups for AND, OR and NOT. Review the index rule before selecting the dog unit."),
     ("Choose an analysis", "Open Statistical Analysis or use Analyse This Cohort. Inspect missingness and duplicates. Start with Table 1 before choosing an inferential method."),
     ("Review charts and assumptions", "Check axis units, support in each category, model diagnostics and uncertainty. Visual patterns describe the registered observations."),

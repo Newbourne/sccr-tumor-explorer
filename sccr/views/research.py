@@ -11,24 +11,24 @@ import streamlit as st
 from sccr.data.registry import AGE, ANATOMY, BEHAVIOR, BREED, DIAGNOSIS, DOG, MORPH_CATEGORY, MORPHOLOGY, SITE, cohort_where, identifier
 
 DIMENSIONS = {
-    "Região anatômica": ANATOMY,
-    "Local e sublocal do tumor": SITE,
-    "Categoria morfológica": MORPH_CATEGORY,
-    "Termo morfológico": MORPHOLOGY,
-    "Comportamento biológico": BEHAVIOR,
+    "Anatomical region": ANATOMY,
+    "Tumour site and subsite": SITE,
+    "Morphology category": MORPH_CATEGORY,
+    "Morphology term": MORPHOLOGY,
+    "Tumour behaviour": BEHAVIOR,
 }
 DOG_COUNT = f"COUNT(DISTINCT {identifier(DOG)})"
 YEAR = f"substr({identifier(DIAGNOSIS)}, 1, 4)"
-DIAGNOSTIC_VIEW = "Comparação por método diagnóstico"
+DIAGNOSTIC_VIEW = "Diagnostic method comparison"
 DIAGNOSTIC_SCENARIOS = (
-    ("Citologia + histopatologia", ("Cytology", "Histopathology")),
-    ("Apenas histopatologia", ("Histopathology",)),
+    ("Cytology + histopathology", ("Cytology", "Histopathology")),
+    ("Histopathology only", ("Histopathology",)),
 )
-BEHAVIOR_LABELS = ("/0 Benigno", "/1 Incerto", "/2 In situ ou não invasivo", "/3 Maligno")
+BEHAVIOR_LABELS = ("/0 Benign", "/1 Uncertain", "/2 In situ or non-invasive", "/3 Malignant")
 TABLE_LABELS = {
-    "Breed": "Raça", "Region": "Região", "Records": "Registros", "Dogs": "Cães distintos",
-    "Breed records": "Registros da raça", "Breed dogs": "Cães distintos da raça",
-    "Record share (%)": "Proporção de registros (%)", "Dog share (%)": "Proporção de cães (%)",
+    "Breed": "Breed", "Region": "Region", "Records": "Records", "Dogs": "Distinct dogs",
+    "Breed records": "Breed records", "Breed dogs": "Distinct dogs in breed",
+    "Record share (%)": "Record share (%)", "Dog share (%)": "Dog share (%)",
 }
 
 
@@ -64,58 +64,58 @@ def show_diagnostic_comparison(connection, metadata, field_labels, display_value
     st.subheader(DIAGNOSTIC_VIEW)
     results, filters = diagnostic_comparison(connection, metadata)
     st.caption(
-        "Esta comparação aplica a busca e os filtros da coorte, com exceção de Método diagnóstico e Comportamento biológico. "
-        "Cada cenário define os métodos diagnósticos e inclui todos os comportamentos tumorais."
+        "This comparison applies the cohort search and filters except Diagnostic method and Tumour behaviour. "
+        "Each scenario specifies the diagnostic methods and counts all tumour behaviours."
     )
-    with st.expander("Filtros aplicados à coorte", expanded=True):
+    with st.expander("Applied cohort filters", expanded=True):
         applied = {
             field_labels.get(field, field): ", ".join(map(display_value, values))
             for field, values in filters.items()
         }
         if metadata["search"].strip():
-            applied["Busca"] = metadata["search"]
+            applied["Search"] = metadata["search"]
         if metadata["site_code_prefix"]:
-            applied["Prefixo do código topográfico"] = metadata["site_code_prefix"]
+            applied["Topography code prefix"] = metadata["site_code_prefix"]
         if years := metadata["diagnosis_years"]:
-            applied["Anos do diagnóstico"] = f"{years[0]}–{years[1]}"
+            applied["Diagnosis years"] = f"{years[0]}–{years[1]}"
         if ages := metadata["age_years"]:
-            unknown = "incluída" if metadata["include_unknown_age"] else "excluída"
-            applied["Idade em anos"] = f"{ages[0]:g}–{ages[1]:g} (idade desconhecida {unknown})"
+            unknown = "included" if metadata["include_unknown_age"] else "excluded"
+            applied["Age in years"] = f"{ages[0]:g}–{ages[1]:g} (unknown age {unknown})"
         if applied:
             st.dataframe(
-                [{"Filtro": field, "Valores aplicados": value} for field, value in applied.items()],
+                [{"Filter": field, "Applied values": value} for field, value in applied.items()],
                 hide_index=True, width="stretch",
             )
         else:
-            st.write("Nenhuma busca ou filtro da barra lateral aplicado.")
+            st.write("No cohort search or sidebar filters applied.")
 
     for column, result in zip(st.columns(2), results):
         with column.container(border=True):
             st.markdown(f"#### {result['Scenario']}")
             percent = result["Malignant proportion (%)"]
-            percent_text = f"{percent:.2f}%".replace(".", ",") if percent is not None else "Indisponível"
-            st.metric("Proporção de registros malignos", percent_text)
+            percent_text = f"{percent:.2f}%" if percent is not None else "Not available"
+            st.metric("Malignant record proportion", percent_text)
             numerator = result["Malignant numerator"]
             denominator = result["Benign + malignant denominator"]
             excluded = result["Excluded /1 and /2"]
-            st.caption(f"{numerator:,} malignos / {denominator:,} registros benignos ou malignos. "
-                       f"{excluded:,} registros /1 ou /2 excluídos.")
-            st.write(f"**{result['Records']:,}** registros · **{result['Distinct dogs']:,}** cães distintos")
+            st.caption(f"{numerator:,} malignant / {denominator:,} benign or malignant records. "
+                       f"{excluded:,} /1 or /2 records excluded.")
+            st.write(f"**{result['Records']:,}** records · **{result['Distinct dogs']:,}** distinct dogs")
             st.dataframe(
-                [{"Comportamento": label, "Registros": result[label]} for label in BEHAVIOR_LABELS],
+                [{"Behaviour": label, "Records": result[label]} for label in BEHAVIOR_LABELS],
                 hide_index=True, width="stretch",
             )
 
     combined, histopathology = (result["Malignant proportion (%)"] for result in results)
     difference = histopathology - combined if combined is not None and histopathology is not None else None
     st.metric(
-        "Apenas histopatologia menos citologia + histopatologia",
-        f"{difference:+.2f} pontos percentuais".replace(".", ",") if difference is not None else "Indisponível",
+        "Histopathology only minus cytology + histopathology",
+        f"{difference:+.2f} percentage points" if difference is not None else "Not available",
     )
-    st.caption("Essas proporções descrevem os registros da coorte selecionada. Um cão pode contribuir com mais de um registro.")
+    st.caption("These proportions describe records in the selected cohort. A dog may contribute more than one record.")
     st.download_button(
-        "Baixar comparação diagnóstica em CSV",
-        pd.DataFrame(results).to_csv(index=False, na_rep="Indisponível").encode("utf-8-sig"),
+        "Download diagnostic comparison CSV",
+        pd.DataFrame(results).to_csv(index=False, na_rep="Not available").encode("utf-8-sig"),
         "sccr-diagnostic-method-comparison.csv", "text/csv",
     )
 
@@ -182,41 +182,41 @@ def show_overview(connection, cohort, summary):
         FROM tumors {where} GROUP BY Region ORDER BY Records DESC, Region LIMIT 10""",
         connection, params=parameters,
     )
-    st.subheader("Visão geral da coorte")
+    st.subheader("Cohort overview")
     st.caption(
-        f"{summary['missing_ages']:,} registros estão sem idade numérica e "
-        f"{summary['missing_ids']:,} registros estão sem identificador do cão."
+        f"{summary['missing_ages']:,} records have no numeric age and "
+        f"{summary['missing_ids']:,} records have no dog identifier."
     )
     left, right = st.columns(2)
     with left:
-        st.markdown("#### Registros por ano do diagnóstico")
+        st.markdown("#### Records by diagnosis year")
         dated = yearly[yearly["Year"].notna()].copy()
         if dated.empty:
-            st.info("Esta coorte não tem anos de diagnóstico registrados.")
+            st.info("This cohort has no recorded diagnosis years.")
         else:
             years = dated["Year"].astype(int)
             dated = dated.set_index(years).reindex(range(years.min(), years.max() + 1), fill_value=0)
-            st.bar_chart(dated["Records"].rename("Registros").rename_axis("Ano do diagnóstico"), color="#58D6B9")
+            st.bar_chart(dated["Records"].rename("Records").rename_axis("Diagnosis year"), color="#58D6B9")
     with right:
-        st.markdown("#### Regiões anatômicas mais registradas")
+        st.markdown("#### Most frequently recorded anatomical regions")
         st.dataframe(sites.rename(columns=TABLE_LABELS), hide_index=True, width="stretch")
 
 
 def show_comparison(connection, cohort, metadata):
-    st.subheader("Compare os achados tumorais por raça")
+    st.subheader("Compare tumour findings by breed")
     left, right = st.columns(2)
-    dimension = left.selectbox("Comparar raças por", list(DIMENSIONS))
+    dimension = left.selectbox("Compare breeds by", list(DIMENSIONS))
     measure = right.selectbox(
-        "Medida do mapa de calor", ["Records", "Dogs", "Record share (%)", "Dog share (%)"],
+        "Heatmap measure", ["Records", "Dogs", "Record share (%)", "Dog share (%)"],
         format_func=TABLE_LABELS.__getitem__,
     )
     data = breed_breakdown(connection, cohort, dimension)
     breeds = data["Breed"].dropna().drop_duplicates().tolist()
     default = breeds[:8]
-    shown = st.multiselect("Raças exibidas no mapa de calor", breeds, default=default, max_selections=12)
+    shown = st.multiselect("Breeds displayed in the heatmap", breeds, default=default, max_selections=12)
     chart_data = data[data["Breed"].isin(shown) & data["Category"].notna()]
     if chart_data.empty:
-        st.info("Selecione raças com categorias registradas para preencher o mapa de calor.")
+        st.info("Select breeds with recorded categories to populate the heatmap.")
     else:
         weight = "Dogs" if measure in ("Dogs", "Dog share (%)") else "Records"
         categories = chart_data.groupby("Category")[weight].sum().nlargest(10).index.tolist()
@@ -239,18 +239,18 @@ def show_comparison(connection, cohort, metadata):
             y=alt.Y("Category:N", sort=categories, title=None, axis=alt.Axis(labelLimit=210)),
             color=alt.Color(field=measure, type="quantitative", title=TABLE_LABELS[measure], scale=scale),
             tooltip=[
-                alt.Tooltip("Breed:N", title="Raça"), alt.Tooltip("Category:N", title=dimension),
-                alt.Tooltip("Records:Q", title="Registros"), alt.Tooltip("Dogs:Q", title="Cães distintos"),
+                alt.Tooltip("Breed:N", title="Breed"), alt.Tooltip("Category:N", title=dimension),
+                alt.Tooltip("Records:Q", title="Records"), alt.Tooltip("Dogs:Q", title="Distinct dogs"),
                 alt.Tooltip(field="Record share (%)", type="quantitative", format=".1f", title=TABLE_LABELS["Record share (%)"]),
                 alt.Tooltip(field="Dog share (%)", type="quantitative", format=".1f", title=TABLE_LABELS["Dog share (%)"]),
             ],
         ).properties(height=alt.Step(28))
         st.altair_chart(chart, width="stretch")
-        st.caption("O mapa de calor apresenta até 10 categorias, ordenadas pelo volume entre as raças exibidas. A tabela e o CSV abrangem toda a coorte filtrada.")
+        st.caption("The heatmap shows up to 10 categories ranked by count across the displayed breeds. The table and CSV cover the full filtered cohort.")
 
     st.caption(
-        "Os percentuais usam o total de registros ou de cães distintos de cada raça na coorte selecionada. "
-        "Um cão pode aparecer em várias categorias, por isso os percentuais de cães podem somar mais de 100%."
+        "Percentages use the total number of records or distinct dogs for each breed in the selected cohort. "
+        "A dog may appear in several categories, so dog percentages can sum to more than 100%."
     )
     display = data.rename(columns={"Category": dimension})
     st.dataframe(
@@ -258,9 +258,9 @@ def show_comparison(connection, cohort, metadata):
         column_config={TABLE_LABELS[name]: st.column_config.NumberColumn(format="%.1f%%") for name in ("Record share (%)", "Dog share (%)")},
     )
     left, right = st.columns(2)
-    left.download_button("Baixar comparação em CSV", display.to_csv(index=False).encode("utf-8-sig"), "sccr-breed-comparison.csv", "text/csv")
+    left.download_button("Download comparison CSV", display.to_csv(index=False).encode("utf-8-sig"), "sccr-breed-comparison.csv", "text/csv")
     right.download_button(
-        "Baixar configurações da análise",
+        "Download analysis settings",
         json.dumps({**metadata, "dimension": dimension, "heatmap_measure": measure, "heatmap_breeds": shown}, ensure_ascii=False, indent=2),
         "sccr-analysis-settings.json", "application/json",
     )

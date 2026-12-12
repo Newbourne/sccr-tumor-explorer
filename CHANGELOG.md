@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Organised registry data access, statistical analysis and Streamlit pages into the `sccr` package. The existing launch and import commands still work.
+- Standardised the interface, documentation and workbook exploration script in English.
+- Refined navigation and action buttons with responsive layouts and clearer selected, focus and disabled states.
 
 ## 0.2.0
 
