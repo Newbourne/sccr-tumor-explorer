@@ -1,0 +1,16 @@
+[global]
+developmentMode = false
+
+[server]
+address = "127.0.0.1"
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "dark"
+primaryColor = "#58D6B9"
+backgroundColor = "#111A1E"
+secondaryBackgroundColor = "#1A282E"
+textColor = "#E6F1EF"
+font = "sans-serif"
