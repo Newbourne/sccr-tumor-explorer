@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-from tumor_data import DATABASE, WORKBOOK, import_workbook
+from sccr.data.registry import DATABASE, WORKBOOK, import_workbook
 
 
 if __name__ == "__main__":

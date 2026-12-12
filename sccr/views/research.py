@@ -8,7 +8,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from tumor_data import AGE, ANATOMY, BEHAVIOR, BREED, DIAGNOSIS, DOG, MORPH_CATEGORY, MORPHOLOGY, SITE, cohort_where, identifier
+from sccr.data.registry import AGE, ANATOMY, BEHAVIOR, BREED, DIAGNOSIS, DOG, MORPH_CATEGORY, MORPHOLOGY, SITE, cohort_where, identifier
 
 DIMENSIONS = {
     "Região anatômica": ANATOMY,

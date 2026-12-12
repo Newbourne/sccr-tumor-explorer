@@ -8,7 +8,7 @@ from tempfile import NamedTemporaryFile
 
 from openpyxl import load_workbook
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[2]
 WORKBOOK = ROOT / "Dataset SCCR, 2008-2020.xlsx"
 DATABASE = ROOT / "tumors.sqlite3"
 SHEET = "Tumor data"

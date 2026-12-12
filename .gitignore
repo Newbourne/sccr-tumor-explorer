@@ -2,4 +2,6 @@
 .app-deps/
 __pycache__/
 *.sqlite3
+/Dataset SCCR, 2008-2020.xlsx
 .tumors-*
+.pytest_cache/

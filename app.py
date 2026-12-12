@@ -7,15 +7,19 @@ import sqlite3
 
 import streamlit as st
 
-from compare_variables import COMPARE_VIEW, show_compare_variables
-from dog_timeline import TIMELINE_VIEW, open_dog_timeline, show_dog_timeline
-from research import DIAGNOSTIC_VIEW, cohort_summary, csv_download, show_comparison, show_diagnostic_comparison, show_overview
-from tumor_data import (
+from sccr.views.cohort_builder import show_cohort_builder
+from sccr.data.cohorts import COHORT_VIEW, STAT_VIEW
+from sccr.views.compare_variables import COMPARE_VIEW, show_compare_variables
+from sccr.views.dog_timeline import TIMELINE_VIEW, open_dog_timeline, show_dog_timeline
+from sccr.views.research import DIAGNOSTIC_VIEW, cohort_summary, csv_download, show_comparison, show_diagnostic_comparison, show_overview
+from sccr.views.statistics import show_statistical_analysis
+from sccr.data.registry import (
     AGE, ANATOMY, BEHAVIOR, BREED, DATABASE, DIAGNOSIS, DISPLAY_FIELDS, DOG, FILTERS,
     MORPH_CATEGORY, MORPHOLOGY, PRECISE_BREED, SITE, SORTS, cohort_where, connect,
     filter_options, identifier, search,
 )
-from young_onset import YOUNG_VIEW, show_young_onset
+from sccr.views.young_onset import YOUNG_VIEW, show_young_onset
+from sccr.views.guide import GUIDE_VIEW, show_user_guide, tutorial_controls
 
 PAGE_SIZE = 25
 FILTER_GROUPS = {
@@ -216,11 +220,22 @@ def render_records(connection, cohort):
 
 def render_explorer(connection):
     cohort, metadata = cohort_controls(connection)
+    tutorial_controls()
     view = st.radio(
         "Visualização de pesquisa",
-        ("Visão geral", "Comparação por raça", DIAGNOSTIC_VIEW, "Registros", YOUNG_VIEW, TIMELINE_VIEW, COMPARE_VIEW),
+        ("Visão geral", "Comparação por raça", DIAGNOSTIC_VIEW, "Registros", YOUNG_VIEW, TIMELINE_VIEW, COMPARE_VIEW,
+         COHORT_VIEW, STAT_VIEW, GUIDE_VIEW),
         horizontal=True, key="research_view",
     )
+    if view == COHORT_VIEW:
+        show_cohort_builder(connection, cohort, metadata)
+        return
+    if view == STAT_VIEW:
+        show_statistical_analysis(connection, metadata)
+        return
+    if view == GUIDE_VIEW:
+        show_user_guide(connection, metadata)
+        return
     if view == COMPARE_VIEW:
         show_compare_variables(connection, cohort, metadata)
         return

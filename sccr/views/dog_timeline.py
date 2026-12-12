@@ -6,7 +6,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from tumor_data import AGE, BEHAVIOR, DIAGNOSIS, DOG, MORPHOLOGY, MORPHOLOGY_CODE, SITE, SITE_CODE, identifier
+from sccr.data.registry import AGE, BEHAVIOR, DIAGNOSIS, DOG, MORPHOLOGY, MORPHOLOGY_CODE, SITE, SITE_CODE, identifier
 
 TIMELINE_VIEW = "Dog timeline"
 TIMELINE_FIELDS = (

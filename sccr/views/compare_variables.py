@@ -6,8 +6,8 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from morphology_families import FAMILY_CODES, VERSION
-from tumor_data import AGE, ANATOMY, BEHAVIOR, DIAGNOSIS, DOG, MORPHOLOGY, MORPHOLOGY_CODE, identifier
+from sccr.data.morphology_families import FAMILY_CODES, VERSION
+from sccr.data.registry import AGE, ANATOMY, BEHAVIOR, DIAGNOSIS, DOG, MORPHOLOGY, MORPHOLOGY_CODE, identifier
 
 COMPARE_VIEW = "Compare variables"
 AGE_LABEL = "Age at diagnosis"

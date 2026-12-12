@@ -6,8 +6,8 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from morphology_families import FAMILY_BY_CODE, REGISTRY_SOURCE, SOURCE, VERSION
-from tumor_data import AGE, BEHAVIOR, DOG, MORPHOLOGY, MORPHOLOGY_CODE, cohort_where, identifier
+from sccr.data.morphology_families import FAMILY_BY_CODE, REGISTRY_SOURCE, SOURCE, VERSION
+from sccr.data.registry import AGE, BEHAVIOR, DOG, MORPHOLOGY, MORPHOLOGY_CODE, cohort_where, identifier
 
 YOUNG_VIEW = "Young-onset tumour profile"
 BANDS = {
