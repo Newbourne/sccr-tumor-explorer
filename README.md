@@ -56,6 +56,8 @@ On **Compare variables**, choose **Tumour morphology × Diagnostic method**, sel
 
 You can also select **Open reference comparison** on Home to preload those variables and filters.
 
+Under **View results as**, switch between **Table**, **Heatmap** and **Bar chart**. The heatmap uses the same visible cells as the table. The bar chart compares up to 15 column categories for one selected row. Both charts follow the selected measure. Percentages use full-cohort denominators, and **Download CSV** includes all cells.
+
 ### Saved reference cohorts
 
 After importing the registry, install the packaged definitions in the local cohort store from the project root:

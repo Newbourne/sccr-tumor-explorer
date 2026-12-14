@@ -13,11 +13,13 @@ const MORPHOLOGY = "Tumour morphology"
 const METHOD = "Diagnostic method"
 const BEHAVIOUR = "Tumor biological behavior"
 const MEASURES = ["Records", "Row %", "Column %", "Distinct dogs"] as const
+const VIEWS = ["Table", "Heatmap", "Bar chart"] as const
 const DISPLAY_LIMIT = 15
 const EMPTY: Cohort = { filters: {}, age_bands: [], search: "" }
 const YOUNG_MALIGNANT: Cohort = { ...EMPTY, filters: { [BEHAVIOUR]: [3] }, age_bands: ["<1 year", "1–<2 years"] }
 const integer = new Intl.NumberFormat("en-US")
 type Measure = typeof MEASURES[number]
+type View = typeof VIEWS[number]
 type RequestState<T> = { data: T; error?: never } | { data?: never; error: string }
 
 function failure(error: unknown) {
@@ -35,19 +37,36 @@ function filterLabels(cohort: Cohort) {
   return labels
 }
 
+function measureValue(cell: Cell, measure: Measure) {
+  if (measure === "Records") return cell.records
+  if (measure === "Distinct dogs") return cell.distinct_dogs
+  return measure === "Row %" ? cell.row_percent : cell.column_percent
+}
+
+function displayMeasure(value: number | null, measure: Measure) {
+  if (value === null) return "Not available"
+  return measure.endsWith("%") ? `${value.toFixed(2)}%` : integer.format(value)
+}
+
 function CellValue({ cell, measure }: { cell: Cell; measure: Measure }) {
-  if (measure === "Records") return integer.format(cell.records)
-  if (measure === "Distinct dogs") return integer.format(cell.distinct_dogs)
-  const [percent, denominator] = measure === "Row %"
-    ? [cell.row_percent, cell.row_records]
-    : [cell.column_percent, cell.column_records]
+  const value = displayMeasure(measureValue(cell, measure), measure)
+  if (!measure.endsWith("%")) return value
+  const denominator = measure === "Row %" ? cell.row_records : cell.column_records
   return <>
-    {percent === null ? "Not available" : `${percent.toFixed(2)}%`}
+    {value}
     <small>{integer.format(cell.records)} / {integer.format(denominator)}</small>
   </>
 }
 
-function ResultsTable({ result, measure }: { result: ComparisonResult; measure: Measure }) {
+function scaleMaximum(cells: Cell[], measure: Measure) {
+  return measure.endsWith("%") ? 100 : cells.reduce(
+    (max, cell) => Math.max(max, measureValue(cell, measure) ?? 0), 0,
+  )
+}
+
+function ResultsTable({ result, measure, heatmap }: {
+  result: ComparisonResult; measure: Measure; heatmap: boolean
+}) {
   const rows = result.row_categories.slice(0, DISPLAY_LIMIT)
   const columns = result.column_categories.slice(0, DISPLAY_LIMIT)
   const grid = new Map<string, Map<string, Cell>>(rows.map(row => [row, new Map()]))
@@ -56,11 +75,17 @@ function ResultsTable({ result, measure }: { result: ComparisonResult; measure: 
     if (columnsShown.has(cell.column_category)) grid.get(cell.row_category)?.set(cell.column_category, cell)
   }
   const firstRow = grid.get(rows[0])!
+  const max = heatmap ? scaleMaximum(Array.from(grid.values()).flatMap(row => Array.from(row.values())), measure) : 0
   return (
     <>
       {(rows.length < result.row_categories.length || columns.length < result.column_categories.length) && (
         <p className="table-note">Showing {rows.length} of {result.row_categories.length} rows and {columns.length} of {result.column_categories.length} columns. Percentages and CSV cover the full cohort.</p>
       )}
+      {heatmap && <div className="heatmap-legend">
+        <span>{measure}</span><span>0</span><span className="heatmap-gradient" aria-hidden="true" />
+        <span>{measure.endsWith("%") ? "100%" : integer.format(max)}</span>
+        {measure.endsWith("%") && <span>Striped cells are unavailable.</span>}
+      </div>}
       <div className="table-scroll" role="region" aria-labelledby="results-title" tabIndex={0}>
         <table>
           <caption className="sr-only">{measure} by {result.rows} and {result.columns}</caption>
@@ -78,7 +103,17 @@ function ResultsTable({ result, measure }: { result: ComparisonResult; measure: 
               return (
                 <tr key={row}>
                   <th scope="row">{row}<small>{integer.format(cells.get(columns[0])!.row_records)} records</small></th>
-                  {columns.map(column => <td key={column}><CellValue cell={cells.get(column)!} measure={measure} /></td>)}
+                  {columns.map(column => {
+                    const cell = cells.get(column)!
+                    const value = measureValue(cell, measure)
+                    const strength = value !== null && max > 0 ? value / max : 0
+                    return (
+                      <td key={column} className={heatmap && value === null ? "heatmap-unavailable" : undefined}
+                        style={heatmap && value !== null ? { backgroundColor: `rgb(38 150 126 / ${strength * 0.55})` } : undefined}>
+                        <CellValue cell={cell} measure={measure} />
+                      </td>
+                    )
+                  })}
                 </tr>
               )
             })}
@@ -89,12 +124,51 @@ function ResultsTable({ result, measure }: { result: ComparisonResult; measure: 
   )
 }
 
+function ResultsBars({ result, measure }: { result: ComparisonResult; measure: Measure }) {
+  const [selected, setSelected] = useState("")
+  const row = result.row_categories.includes(selected) ? selected : result.row_categories[0]
+  const columns = result.column_categories.slice(0, DISPLAY_LIMIT)
+  const cells = new Map(result.cells.filter(cell => cell.row_category === row)
+    .map(cell => [cell.column_category, cell]))
+  const shown = columns.map(column => cells.get(column)!)
+  const max = scaleMaximum(shown, measure)
+
+  return (
+    <div className="comparison-bars">
+      <label>Category to plot ({result.rows})
+        <select value={row} onChange={event => setSelected(event.target.value)}>
+          {result.row_categories.map(category => <option key={category}>{category}</option>)}
+        </select>
+      </label>
+      <p className="table-note">
+        {measure} by {result.columns}. Showing {shown.length} of {result.column_categories.length} categories for this row.
+        Percentages and CSV cover the full cohort.
+      </p>
+      <ul aria-label={`${measure} by ${result.columns} for ${row}`}>
+        {shown.map(cell => {
+          const value = measureValue(cell, measure)
+          return (
+            <li key={cell.column_category}>
+              <span>{cell.column_category}</span>
+              <div className={`comparison-bar-track${value === null ? " heatmap-unavailable" : ""}`} aria-hidden="true">
+                <div style={{ width: `${value !== null && max > 0 ? 100 * value / max : 0}%` }} />
+              </div>
+              <div className="comparison-bar-value"><CellValue cell={cell} measure={measure} /></div>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
 export function Comparison({ reference = false }: { reference?: boolean }) {
   const initial = reference ? YOUNG_MALIGNANT : EMPTY
   const [axes, setAxes] = useState(reference ? { rows: MORPHOLOGY, columns: METHOD } : { rows: AGE, columns: MORPHOLOGY })
   const [draft, setDraft] = useState<Cohort>(initial)
   const [cohort, setCohort] = useState<Cohort>(initial)
   const [measure, setMeasure] = useState<Measure>("Records")
+  const [view, setView] = useState<View>("Table")
   const [attempt, setAttempt] = useState(0)
   const [options, setOptions] = useState<RequestState<Options>>()
   const [response, setResponse] = useState<{ key: string } & RequestState<ComparisonResult>>()
@@ -257,13 +331,25 @@ export function Comparison({ reference = false }: { reference?: boolean }) {
               }, null, 2))}>Download settings</Button>
           </div>
         </div>
+        <fieldset className="comparison-view">
+          <legend>View results as</legend>
+          {VIEWS.map(option => (
+            <label key={option}>
+              <input type="radio" name="comparison-view" value={option} checked={view === option}
+                onChange={() => setView(option)} /> {option}
+            </label>
+          ))}
+        </fieldset>
         {error ? (
           <div className="status-error" role="alert">
             <p>{error}</p>
             <Button variant="secondary" onClick={() => { setOptions(undefined); setAttempt(attempt + 1) }}>Retry</Button>
           </div>
         ) : !result ? <p role="status" className="empty">Loading registry comparison…</p>
-          : result.records ? <ResultsTable result={result} measure={measure} />
+          : result.records ? (
+            view === "Bar chart" ? <ResultsBars key={result.rows} result={result} measure={measure} />
+              : <ResultsTable result={result} measure={measure} heatmap={view === "Heatmap"} />
+          )
           : <p role="status" className="empty">No registry records match the active filters.</p>}
         <p className="interpretation">A dog can contribute to several cells. This table describes the selected records. Associations do not imply causality, population risk or diagnostic accuracy.</p>
       </section>
