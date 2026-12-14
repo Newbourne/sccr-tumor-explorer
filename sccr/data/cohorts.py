@@ -186,13 +186,20 @@ def store_connection(path=None):
     return db
 
 
-def save_cohort(payload, cohort_id=None, path=None):
+def save_cohort(payload, cohort_id=None, path=None, *, initial_id=None):
+    if cohort_id is not None and initial_id is not None:
+        raise ValueError("Choose either an existing cohort or an initial cohort ID.")
     now = datetime.now(timezone.utc).isoformat()
     with closing(store_connection(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         if cohort_id is None:
-            cohort_id = uuid4().hex
-            db.execute("INSERT INTO cohorts VALUES (?, ?, NULL)", (cohort_id, now))
+            cohort_id = initial_id if initial_id is not None else uuid4().hex
+            created = db.execute(
+                "INSERT INTO cohorts VALUES (?, ?, NULL) ON CONFLICT(id) DO NOTHING",
+                (cohort_id, now),
+            )
+            if not created.rowcount:
+                return cohort_id
         elif not db.execute("SELECT 1 FROM cohorts WHERE id=? AND deleted_at IS NULL", (cohort_id,)).fetchone():
             raise ValueError("This cohort is no longer available.")
         # Leave previous definitions intact so a saved analysis can identify its original revision.

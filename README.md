@@ -24,6 +24,82 @@ python -m venv .venv
 
 Open the local URL printed by Streamlit, usually `http://127.0.0.1:8501`. If you already have a compatible `tumors.sqlite3` in the project root, you can skip the import command.
 
+## Run the Next.js frontend on Windows
+
+Run FastAPI using the instructions below in a second PowerShell window. The Next.js frontend reads the registry through that server. Streamlit can run independently using the commands above in another window.
+
+From the project root, with Node.js 22 or newer installed:
+
+```powershell
+Set-Location frontend
+Copy-Item .env.example .env.local
+npm exec --yes --package=pnpm@10.28.2 -- pnpm install --frozen-lockfile
+npm exec --yes --package=pnpm@10.28.2 -- pnpm dev --hostname 127.0.0.1
+```
+
+Open the [research workspace](http://127.0.0.1:3000/). Home offers Browse records, Compare variables and Build a cohort. The sidebar groups the tools under Explore, Analyse, Saved Work and Help. Registry Overview remains under Explore. Specialised analyses are listed under Research Templates.
+
+Registry Overview, Browse Records and Compare Variables run directly in the Tremor-based frontend. The other tools open their existing Streamlit screens within the workspace, with an option to open each tool independently. Streamlit must be running for those tools. Embedded tools use their Streamlit filter controls and separate sessions, so unsaved widget selections may reset when switching tools. Saved work remains in the local databases.
+
+For a production build and local preview, stop the development server and run the following from `frontend`:
+
+```powershell
+npm exec --yes --package=pnpm@10.28.2 -- pnpm build
+npm exec --yes --package=pnpm@10.28.2 -- pnpm start --hostname 127.0.0.1
+```
+
+Here, `npm exec` launches pnpm without a global installation. pnpm installs the frontend dependencies from `frontend/pnpm-lock.yaml`. See the [frontend template attribution and license](frontend/README.md).
+
+Set `SCCR_API_URL` and `SCCR_STREAMLIT_URL` in `frontend/.env.local` if the two Python services run on other local ports, then restart Next.js. The dashboard and comparison requests use the server-side FastAPI connection. Embedded Streamlit tools connect from the browser to the configured Streamlit address.
+
+On **Compare variables**, choose **Tumour morphology × Diagnostic method**, select **/3 Malignant**, check **<1 year** and **1–<2 years**, and click **Apply filters**. The table shows up to 15 categories per axis. The CSV includes every category combination and both full-cohort denominators regardless of the selected measure or table limit.
+
+You can also select **Open reference comparison** on Home to preload those variables and filters.
+
+### Saved reference cohorts
+
+After importing the registry, install the packaged definitions in the local cohort store from the project root:
+
+```powershell
+.\.venv\Scripts\python.exe -m sccr.data.reference_cohorts
+```
+
+Open **Saved Work → Saved Cohorts**. The installer creates four reference definitions: malignant records under two years, malignant records aged two to under six years, female mammary records (topography prefix `C50.`) diagnosed by cytology or histopathology, and the histopathology subset of that mammary cohort. All four use tumour records as their unit of analysis. Running the installer again preserves existing references, edits and archived revisions.
+
+## Run the local comparison API on Windows
+
+From the project root, with the virtual environment and `tumors.sqlite3` prepared as above:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn sccr.api:app --host 127.0.0.1 --port 8000
+```
+
+Open [the interactive API documentation](http://127.0.0.1:8000/docs). The API opens the same SQLite registry as Streamlit in read-only mode.
+
+- `GET /api/compare-variables/options` lists accepted axis names, filter fields and age bands.
+- `POST /api/compare-variables` returns the full cross-tabulation, axis categories, cohort totals and effective filters. Each cell includes record and distinct-dog counts, row and column denominators and percentages on a 0–100 scale. A zero denominator produces JSON `null`. Dog counts are calculated independently at each level.
+
+In a second PowerShell window, run the malignant under-two reference comparison:
+
+```powershell
+$comparison = @{
+    rows = 'Tumour morphology'
+    columns = 'Diagnostic method'
+    cohort = @{
+        filters = @{ 'Tumor biological behavior' = @(3) }
+        age_bands = @('<1 year', '1–<2 years')
+    }
+} | ConvertTo-Json -Depth 6
+$result = Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/compare-variables' `
+    -Method Post -ContentType 'application/json; charset=utf-8' `
+    -Body ([System.Text.Encoding]::UTF8.GetBytes($comparison))
+$result.records
+$result.cells | Where-Object { $_.row_category -eq 'Malignant lymphoma (non-Hodgkin), NOS' }
+```
+
+Expect 140 records in the cohort and 42 for the selected original morphology term. Values within one categorical filter use OR. Different filters, including age bands and any year or age range, use AND. Diagnosis-year and numeric age-range endpoints are inclusive. Age bands use an exclusive upper bound. Invalid axes or filter fields return HTTP 422.
+
 ## Navigation
 
 | Sidebar area | Where to start |
@@ -73,6 +149,8 @@ The analytical family map in `sccr/data/morphology_families.py` is versioned and
 | Path | Responsibility |
 |---|---|
 | `app.py` | Streamlit entry point, global filters and navigation. |
+| `sccr/api.py` | Local FastAPI endpoints for variable comparison. |
+| `frontend/` | Next.js Compare variables interface connected to the local API. |
 | `sccr/data/` | Registry connection and import, cohort definitions and storage, morphology mapping. |
 | `sccr/analysis/` | Statistical methods, analysis orchestration, charts and reproducible exports. |
 | `sccr/views/` | Streamlit research pages, cohort editor and user guide. |

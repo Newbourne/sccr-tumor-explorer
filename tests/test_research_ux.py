@@ -41,6 +41,11 @@ def test_sidebar_pages_and_filter_scope(app):
     app.multiselect(key=BEHAVIOR).set_value([3]).run()
     app.multiselect(key="compare_age_bands").set_value(["<1 year", "1–<2 years"]).run()
     assert any("140 matching tumour records" in caption.value for caption in app.caption)
+    button(app, "Tumour morphology × Diagnostic method").click().run()
+    assert not app.exception
+    lymphoma = app.dataframe[0].value.loc["Malignant lymphoma (non-Hodgkin), NOS"]
+    assert lymphoma["Histopathology"] == 5
+    assert lymphoma["Cytology"] == 37
     visit(app, "Research Templates")
     button(app, "Young-onset Tumour Profile").click().run()
     assert not app.exception

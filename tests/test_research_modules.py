@@ -21,6 +21,27 @@ from sccr.analysis.charts import make_chart
 from sccr.analysis.exports import csv_results, excel_results, export_config, image_metadata, replay_bundle
 from sccr.analysis.methods import DESCRIPTIVE, MODELS, adjust, bivariate, descriptive, recommend, regression
 from sccr.data.registry import DATABASE, connect
+from sccr.data.reference_cohorts import install_reference_cohorts
+
+
+def test_reference_cohorts_install_once_and_preserve_edits(tmp_path):
+    if not DATABASE.is_file():
+        pytest.skip("Local SCCR snapshot is required for reference cohort checks")
+    store = tmp_path / "cohorts.sqlite3"
+    with closing(connect()) as registry:
+        installed = install_reference_cohorts(registry, store)
+        assert [(counts["records"], counts["dogs"]) for _, counts in installed] == [
+            (140, 137), (1149, 1116), (7792, 5101), (7459, 4820),
+        ]
+        cohort = next(entry for entry in list_cohorts(store) if entry["id"].endswith("young-malignant"))
+        save_cohort({**cohort, "description": "Edited locally"}, cohort["id"], store)
+        archive_cohort("sccr-reference-mammary-histopathology", store)
+        install_reference_cohorts(registry, store)
+    active = list_cohorts(store)
+    assert len(active) == 3
+    edited = next(entry for entry in active if entry["id"] == cohort["id"])
+    assert edited["description"] == "Edited locally" and edited["revision"] == 2
+    assert len(list_cohorts(store, history=True)) == 5
 
 
 @pytest.fixture

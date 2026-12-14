@@ -38,6 +38,11 @@ def advanced_mode():
 
 
 def sidebar_navigation():
+    if "research_view" not in st.session_state:
+        requested = st.query_params.get("view", HOME)
+        allowed = {HOME, *TEMPLATE_PAGES, *(page for pages in GROUPS.values() for page in pages)}
+        if requested in allowed:
+            navigate(requested)
     selection = st.session_state.get("research_view", HOME)
     page = LEGACY_PAGES.get(selection, selection)
     active = TEMPLATES if page in TEMPLATE_PAGES else page
@@ -56,12 +61,13 @@ def sidebar_navigation():
             if key.startswith(("stat-config-", "analysis-source-")):
                 st.session_state[key] = st.session_state[key]
     with st.sidebar:
-        st.header("SCCR Tumor Explorer")
-        nav_button(HOME, HOME, primary=page == HOME, nav_key=f"nav-{HOME}")
-        for group, pages in GROUPS.items():
-            with st.expander(group, expanded=active in pages):
-                for target in pages:
-                    nav_button(target, target, primary=active == target, nav_key=f"nav-{target}")
+        if st.query_params.get("workspace") != "true":
+            st.header("SCCR Tumor Explorer")
+            nav_button(HOME, HOME, primary=page == HOME, nav_key=f"nav-{HOME}")
+            for group, pages in GROUPS.items():
+                with st.expander(group, expanded=active in pages):
+                    for target in pages:
+                        nav_button(target, target, primary=active == target, nav_key=f"nav-{target}")
         st.radio(
             "Interface mode", ("Guided", "Advanced"), horizontal=True, key="interface_mode",
             help="Advanced mode reveals technical settings. The selected design and scientific safeguards stay in effect in both modes.",

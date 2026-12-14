@@ -8,7 +8,8 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from sccr.data.registry import AGE, ANATOMY, BEHAVIOR, BREED, DIAGNOSIS, DOG, MORPH_CATEGORY, MORPHOLOGY, SITE, cohort_where, identifier
+from sccr.data.registry import ANATOMY, BEHAVIOR, BREED, DOG, MORPH_CATEGORY, MORPHOLOGY, SITE, cohort_where, identifier
+from sccr.data.overview import DOG_COUNT, cohort_summary, top_regions, yearly_records
 from sccr.views.context import research_context, without_filters
 
 DIMENSIONS = {
@@ -18,8 +19,6 @@ DIMENSIONS = {
     "Morphology term": MORPHOLOGY,
     "Tumour behaviour": BEHAVIOR,
 }
-DOG_COUNT = f"COUNT(DISTINCT {identifier(DOG)})"
-YEAR = f"substr({identifier(DIAGNOSIS)}, 1, 4)"
 DIAGNOSTIC_VIEW = "Diagnostic Method Comparison"
 DIAGNOSTIC_SCENARIOS = (
     ("Cytology + histopathology", ("Cytology", "Histopathology")),
@@ -102,19 +101,6 @@ def show_diagnostic_comparison(connection, metadata):
     )
 
 
-def cohort_summary(connection, cohort):
-    where, parameters = cohort
-    age = identifier(AGE)
-    return connection.execute(
-        f"""SELECT COUNT(*) AS records, {DOG_COUNT} AS dogs,
-        COUNT(DISTINCT {identifier(BREED)}) AS breeds,
-        COUNT(*) - COUNT({identifier(DOG)}) AS missing_ids,
-        COUNT(*) - COUNT(CASE WHEN typeof({age}) IN ('integer', 'real') THEN 1 END) AS missing_ages
-        FROM tumors {where}""",
-        parameters,
-    ).fetchone()
-
-
 def breed_breakdown(connection, cohort, dimension):
     where, parameters = cohort
     breed = identifier(BREED)
@@ -152,23 +138,13 @@ def csv_download(connection, cohort):
 
 
 def show_overview(connection, cohort, summary, *, temporal_only=False):
-    where, parameters = cohort
-    yearly = pd.read_sql_query(
-        f"""SELECT {YEAR} AS Year, COUNT(*) AS Records, {DOG_COUNT} AS Dogs
-        FROM tumors {where} GROUP BY Year ORDER BY Year""",
-        connection, params=parameters,
-    )
+    yearly = yearly_records(connection, cohort)
     if temporal_only:
         st.caption("Yearly registry submissions reflect the selected records. Their counts do not measure population incidence.")
         show_yearly_records(yearly)
         st.dataframe(yearly.rename(columns={"Year": "Diagnosis year", "Dogs": "Distinct dogs"}), hide_index=True, width="stretch")
         return
-    region = identifier(ANATOMY)
-    sites = pd.read_sql_query(
-        f"""SELECT {region} AS Region, COUNT(*) AS Records, {DOG_COUNT} AS Dogs
-        FROM tumors {where} GROUP BY Region ORDER BY Records DESC, Region LIMIT 10""",
-        connection, params=parameters,
-    )
+    sites = top_regions(connection, cohort)
     st.subheader("Cohort overview")
     st.caption(
         f"{summary['breeds']:,} grouped breeds · {summary['missing_ages']:,} records have no numeric age and "
